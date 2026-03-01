@@ -21,7 +21,10 @@
 # THE SOFTWARE.
 
 cmake_minimum_required(VERSION 3.23)
-
+set(CMAKE_MSVC_RUNTIME_LIBRARY "MultiThreaded$<$<CONFIG:Debug>:Debug>")
+set(FFX_FSR3 ON)
+set(FFX_FSR2 ON)
+set(FFX_API_BACKEND VK_X64)
 if(POLICY CMP0147)
 	# parallel custom command builds (used for shader compilation)
 	cmake_policy(SET CMP0147 NEW)

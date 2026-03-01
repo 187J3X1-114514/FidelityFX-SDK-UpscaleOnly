@@ -38,6 +38,7 @@
 #include "../frameinterpolation/ffx_frameinterpolation_private.h"
 
 #include "ffx_fsr3_private.h"
+#include "../fsr3upscaler/ffx_fsr3upscaler_private.h"
 
 // To track only one context is present, also used in fi dispatch callback
 static FfxFsr3Context* s_Context = nullptr;
@@ -69,6 +70,8 @@ FfxErrorCode ffxFsr3ContextCreate(FfxFsr3Context* context, FfxFsr3ContextDescrip
     bool interpolationOnly                  = (contextDescription->flags & FFX_FSR3_ENABLE_INTERPOLATION_ONLY) != 0;
     contextPrivate->asyncWorkloadSupported  = (contextDescription->flags & FFX_FSR3_ENABLE_ASYNC_WORKLOAD_SUPPORT) != 0;
     contextPrivate->sharedResourceCount     = contextPrivate->asyncWorkloadSupported ? FSR3_MAX_QUEUED_FRAMES : 1;
+    contextPrivate->upscalingOnly = upscalingOnly;
+    contextPrivate->interpolationOnly = interpolationOnly;
 
     // ensure upscalingOnly and interpolationOnly are not set simultaneously
     FFX_ASSERT(upscalingOnly == false || interpolationOnly == false);
@@ -152,6 +155,11 @@ FfxErrorCode ffxFsr3ContextCreate(FfxFsr3Context* context, FfxFsr3ContextDescrip
 		upDesc.backendInterface = contextDescription->backendInterfaceUpscaling;
 		upDesc.fpMessage = contextDescription->fpMessage;
 		FFX_VALIDATE(ffxFsr3UpscalerContextCreate(&contextPrivate->upscalerContext, &upDesc));
+
+        if (upscalingOnly)
+        {
+            contextPrivate->effectContextIdSharedResources = reinterpret_cast<FfxFsr3UpscalerContext_Private*>(&contextPrivate->upscalerContext)->effectContextId;
+        }
 	}
 
     if (!upscalingOnly)
@@ -534,7 +542,8 @@ FfxErrorCode ffxFsr3ContextDestroy(FfxFsr3Context* context)
     {
         FFX_VALIDATE(contextPrivate->backendInterfaceSharedResources.fpDestroyResource(&contextPrivate->backendInterfaceSharedResources, contextPrivate->sharedResources[i], contextPrivate->effectContextIdSharedResources))
     }
-    contextPrivate->backendInterfaceSharedResources.fpDestroyBackendContext(&contextPrivate->backendInterfaceSharedResources, contextPrivate->effectContextIdSharedResources);
+    //我们假设外部永远不会使用FrameInterpolation或OpticalFlow，毕竟UpscaleOnly
+    //contextPrivate->backendInterfaceSharedResources.fpDestroyBackendContext(&contextPrivate->backendInterfaceSharedResources, contextPrivate->effectContextIdSharedResources);
 
     bool upscalingOnly     = (contextPrivate->description.flags & FFX_FSR3_ENABLE_UPSCALING_ONLY) != 0;
     bool interpolationOnly = (contextPrivate->description.flags & FFX_FSR3_ENABLE_INTERPOLATION_ONLY) != 0;

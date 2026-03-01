@@ -1073,6 +1073,8 @@ static FfxErrorCode fsr3upscalerDispatch(FfxFsr3UpscalerContext_Private* context
         memcpy(clearJob.clearJobDescriptor.color, clearDepthValue, 4 * sizeof(float));
         wcscpy_s(clearJob.jobLabel, L"Clear Reconstructed Previous Nearest Depth");
         clearJob.clearJobDescriptor.target = context->srvResources[FFX_FSR3UPSCALER_RESOURCE_IDENTIFIER_RECONSTRUCTED_PREVIOUS_NEAREST_DEPTH];
+
+        //Modify
         context->contextDescription.backendInterface.fpScheduleGpuJob(&context->contextDescription.backendInterface, &clearJob);
     }
 
