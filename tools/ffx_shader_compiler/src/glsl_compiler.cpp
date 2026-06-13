@@ -26,6 +26,112 @@
 #include <md5.h>
 #include <spirv_reflect.h>
 
+#ifdef _WIN32
+#include <codecvt>
+#include <locale>
+#endif
+
+namespace
+{
+const char* DefaultGlslangExecutable()
+{
+#ifdef _WIN32
+    return "glslangValidator.exe";
+#else
+    return "glslangValidator";
+#endif
+}
+
+bool StartsWith(std::string_view value, std::string_view prefix)
+{
+    return value.size() >= prefix.size() && value.substr(0, prefix.size()) == prefix;
+}
+
+#ifdef _WIN32
+std::string QuoteCommandArgument(std::string_view argument)
+{
+    if (argument.empty())
+        return "\"\"";
+
+    const bool needsQuotes = argument.find_first_of(" \t\n\v\"") != std::string_view::npos;
+    if (!needsQuotes)
+        return std::string(argument);
+
+    std::string quoted = "\"";
+    size_t      backslashes = 0;
+    for (const char c : argument)
+    {
+        if (c == '\\')
+        {
+            ++backslashes;
+        }
+        else if (c == '"')
+        {
+            quoted.append(backslashes * 2 + 1, '\\');
+            quoted.push_back(c);
+            backslashes = 0;
+        }
+        else
+        {
+            quoted.append(backslashes, '\\');
+            quoted.push_back(c);
+            backslashes = 0;
+        }
+    }
+
+    quoted.append(backslashes * 2, '\\');
+    quoted.push_back('"');
+    return quoted;
+}
+
+tpl::Process::string_type ToProcessString(const std::string& value)
+{
+#ifdef UNICODE
+    std::wstring_convert<std::codecvt_utf8_utf16<wchar_t>> converter;
+    return converter.from_bytes(value);
+#else
+    return value;
+#endif
+}
+#else
+std::string QuoteCommandArgument(std::string_view argument)
+{
+    if (argument.empty())
+        return "''";
+
+    std::string quoted = "'";
+    for (const char c : argument)
+    {
+        if (c == '\'')
+            quoted += "'\\''";
+        else
+            quoted.push_back(c);
+    }
+    quoted.push_back('\'');
+    return quoted;
+}
+
+tpl::Process::string_type ToProcessString(const std::string& value)
+{
+    return value;
+}
+#endif
+
+tpl::Process::string_type BuildCommandLine(const std::vector<std::string>& arguments)
+{
+    std::string commandLine;
+    for (const std::string& argument : arguments)
+    {
+        if (!commandLine.empty())
+            commandLine.push_back(' ');
+
+        commandLine += QuoteCommandArgument(argument);
+    }
+
+    return ToProcessString(commandLine);
+}
+} // namespace
+
 std::string MD5HashString(unsigned char* sig)
 {
     char out[33];
@@ -34,7 +140,7 @@ std::string MD5HashString(unsigned char* sig)
     char* out_ptr = out;
     std::stringstream ss;
 
-    for (int i = 0; i < MD5_SIZE; i++)
+    for (unsigned int i = 0; i < MD5_SIZE; i++)
     {
         std::snprintf(out_ptr, 32, "%02x", sig[i]);
         out_ptr += 2;
@@ -49,7 +155,7 @@ std::string GetMD5HashDigest(void* buffer, size_t size)
 
     md5::md5_t md5;
 
-    md5.process(buffer, size);
+    md5.process(buffer, static_cast<unsigned int>(size));
 
     md5.finish(sig);
 
@@ -74,14 +180,14 @@ GLSLCompiler::GLSLCompiler(const std::string& glslangExe,
                            bool               disableLogs,
                            bool               debugCompile)
     : ICompiler(shaderPath, shaderName, shaderFileName, outputPath, disableLogs, debugCompile)
-    , m_GlslangExe(glslangExe.empty() ? "glslangValidator.exe" : glslangExe)
+    , m_GlslangExe(glslangExe.empty() ? DefaultGlslangExecutable() : glslangExe)
 {
-    fs::create_directory(m_OutputPath + "/" + m_ShaderName + "_temp");
+    fs::create_directories(fs::path(m_OutputPath) / (m_ShaderName + "_temp"));
 }
 
 GLSLCompiler::~GLSLCompiler()
 {
-    fs::remove_all(m_OutputPath + "/" + m_ShaderName + "_temp");
+    fs::remove_all(fs::path(m_OutputPath) / (m_ShaderName + "_temp"));
 }
 
 static bool FindIncludeFilePath(const std::string& includeFile, const std::vector<fs::path>& includeSearchPaths, fs::path& includeFilePath)
@@ -113,7 +219,7 @@ static void CollectDependencies(const std::string& shaderPath, const std::vector
     auto findNonWhiteSpace = [](const std::string& line, size_t startIndex) -> size_t {
         for (size_t i = startIndex; i < line.size(); ++i)
         {
-            if (!std::isspace(line[i]))
+            if (!std::isspace(static_cast<unsigned char>(line[i])))
                 return i;
         }
 
@@ -157,13 +263,11 @@ static void CollectDependencies(const std::string& shaderPath, const std::vector
     }
 }
 
-bool GLSLCompiler::GLSLCompiler::Compile(Permutation& permutation, const std::vector<std::string>& arguments, std::mutex& writeMutex)
+bool GLSLCompiler::Compile(Permutation& permutation, const std::vector<std::string>& arguments, std::mutex& writeMutex)
 {
     GLSLShaderBinary* glslShaderBinary = new GLSLShaderBinary();
 
     permutation.shaderBinary = std::shared_ptr<GLSLShaderBinary>(glslShaderBinary);
-
-    bool compileSuccessful = false;
 
     struct ErrorData
     {
@@ -176,29 +280,58 @@ bool GLSLCompiler::GLSLCompiler::Compile(Permutation& permutation, const std::ve
     // Assemble command line arguments
     // ------------------------------------------------------------------------------------------------
 
-    std::string cmdLine = m_GlslangExe + " ";
+    std::vector<std::string> processArguments;
+    processArguments.push_back(m_GlslangExe);
 
     if (m_DebugCompile)
     {
-        cmdLine += "-g -gVS -Od ";
+        processArguments.push_back("-g");
+        processArguments.push_back("-gVS");
+        processArguments.push_back("-Od");
     }
 
     std::vector<fs::path> includeSearchPaths;
-    for (int i = 0; i < arguments.size(); i++)
+    includeSearchPaths.push_back(fs::path(m_ShaderPath).parent_path());
+
+    for (size_t i = 0; i < arguments.size(); i++)
     {
-        if (arguments[i][0] == '-' && arguments[i][1] == 'I')
+        const std::string& argument = arguments[i];
+        if (argument.empty())
+            continue;
+
+        if (argument == "-D" && i + 1 < arguments.size())
         {
-            cmdLine += "\"" + arguments[i] + "\"";
-            includeSearchPaths.push_back(&(arguments[i][2]));
+            processArguments.push_back("-D" + arguments[++i]);
+        }
+        else if (argument == "-I" && i + 1 < arguments.size())
+        {
+            processArguments.push_back(argument);
+            processArguments.push_back(arguments[i + 1]);
+            includeSearchPaths.emplace_back(arguments[++i]);
+        }
+        else if (StartsWith(argument, "-I ") && argument.size() > 3)
+        {
+            processArguments.push_back(argument);
+            includeSearchPaths.emplace_back(argument.substr(3));
+        }
+        else if (StartsWith(argument, "-I") && argument.size() > 2)
+        {
+            processArguments.push_back(argument);
+            includeSearchPaths.emplace_back(argument.substr(2));
         }
         else
         {
-            cmdLine += arguments[i];
+            processArguments.push_back(argument);
         }
-
-        if (!(arguments[i][0] == '-' && arguments[i][1] == 'D'))
-            cmdLine += " ";
     }
+
+    const fs::path tempFilePath = fs::path(m_OutputPath) / (m_ShaderName + "_temp") / (std::to_string(permutation.key) + ".spv");
+
+    processArguments.push_back("-o");
+    processArguments.push_back(tempFilePath.generic_string());
+    processArguments.push_back(m_ShaderPath);
+
+    const tpl::Process::string_type cmdLine = BuildCommandLine(processArguments);
 
     // Our code for collecting shader dependencies is not smart enough to deal with the possibility that each permutation
     // might have different #include files, so we only need to collect them once and then reuse them for each permutation.
@@ -209,14 +342,6 @@ bool GLSLCompiler::GLSLCompiler::Compile(Permutation& permutation, const std::ve
         CollectDependencies(m_ShaderPath, includeSearchPaths, m_ShaderDependencies);
     }
     writeMutex.unlock();
-
-    // ------------------------------------------------------------------------------------------------
-    // Create temporary SPIRV name
-    // ------------------------------------------------------------------------------------------------
-
-    std::string tempFilePath = m_OutputPath + "/" + m_ShaderName + "_temp/" + std::to_string(permutation.key) + ".spv";
-
-    cmdLine += "-o \"" + tempFilePath + "\" \"" + m_ShaderPath + "\"";
 
     // ------------------------------------------------------------------------------------------------
     // Launch process and compile SPIRV using glslangValidator
@@ -241,23 +366,26 @@ bool GLSLCompiler::GLSLCompiler::Compile(Permutation& permutation, const std::ve
                 if (token.rfind(m_ShaderPath, 0) == 0)
                 {
                     size_t begin = m_ShaderPath.size() + 1;
-                    if (token[begin - 1u] == ':')
+                    if (begin <= token.size() && token[begin - 1u] == ':')
                     {
                         size_t end = token.find(':', begin);
+                        if (end != std::string::npos)
+                        {
+                            std::string lineNumberString(token.begin() + begin, token.begin() + end);
+                            lineNumber = std::stoi(lineNumberString);
 
-                        std::string lineNumberString(token.begin() + begin, token.begin() + end);
-                        lineNumber = std::stoi(lineNumberString);
-
-                        token.erase(0, end + 2);
+                            token.erase(0, end + 2);
+                        }
                     }
                 }
-                token.pop_back();
+                if (!token.empty() && token.back() == '\r')
+                    token.pop_back();
                 errors.push_back(ErrorData{token, lineNumber});
             }
         }
     };
 
-    tpl::Process process(cmdLine, "", func, func);
+    tpl::Process process(cmdLine, tpl::Process::string_type(), func, func);
 
     bool succeeded = process.get_exit_status() == 0;
 
@@ -265,7 +393,7 @@ bool GLSLCompiler::GLSLCompiler::Compile(Permutation& permutation, const std::ve
     {
         writeMutex.lock();
 
-        fprintf(stderr, "%s[%lu]\n", m_ShaderFileName.c_str(), permutation.key);
+        fprintf(stderr, "%s[%u]\n", m_ShaderFileName.c_str(), permutation.key);
 
         for (size_t i = 1; i < errors.size(); i++)
         {
@@ -335,11 +463,11 @@ bool GLSLCompiler::ExtractReflectionData(Permutation& permutation)
     result = spvReflectEnumerateDescriptorSets(&reflectShaderModule, &count, sets.data());
     assert(result == SPV_REFLECT_RESULT_SUCCESS);
 
-    for (int setIdx = 0; setIdx < sets.size(); setIdx++)
+    for (size_t setIdx = 0; setIdx < sets.size(); setIdx++)
     {
         SpvReflectDescriptorSet* ds = sets[setIdx];
 
-        for (int bindingIdx = 0; bindingIdx < ds->binding_count; bindingIdx++)
+        for (uint32_t bindingIdx = 0; bindingIdx < ds->binding_count; bindingIdx++)
         {
             SpvReflectDescriptorBinding* binding = ds->bindings[bindingIdx];
             ShaderResourceInfo resourceInfo = {binding->name ? binding->name : "", binding->binding, binding->count, ds->set};
@@ -388,6 +516,8 @@ bool GLSLCompiler::ExtractReflectionData(Permutation& permutation)
 
 void GLSLCompiler::WriteBinaryHeaderReflectionData(FILE* fp, const Permutation& permutation, std::mutex& writeMutex)
 {
+    (void)writeMutex;
+
     IReflectionData* glslReflectionData = dynamic_cast<IReflectionData*>(permutation.reflectionData.get());
 
     const auto WriteResourceInfo =
@@ -396,7 +526,7 @@ void GLSLCompiler::WriteBinaryHeaderReflectionData(FILE* fp, const Permutation& 
             {
                 fprintf(fp, "static const char* g_%s_%sResourceNames[] = { ", permutationName.c_str(), resourceTypeString.c_str());
 
-                for (int j = 0; j < resourceInfo.size(); j++)
+                for (size_t j = 0; j < resourceInfo.size(); j++)
                 {
                     const ShaderResourceInfo& info = resourceInfo[j];
 
@@ -407,7 +537,7 @@ void GLSLCompiler::WriteBinaryHeaderReflectionData(FILE* fp, const Permutation& 
 
                 fprintf(fp, "static const uint32_t g_%s_%sResourceBindings[] = { ", permutationName.c_str(), resourceTypeString.c_str());
 
-                for (int j = 0; j < resourceInfo.size(); j++)
+                for (size_t j = 0; j < resourceInfo.size(); j++)
                 {
                     const ShaderResourceInfo& info = resourceInfo[j];
 
@@ -418,7 +548,7 @@ void GLSLCompiler::WriteBinaryHeaderReflectionData(FILE* fp, const Permutation& 
 
                 fprintf(fp, "static const uint32_t g_%s_%sResourceCounts[] = { ", permutationName.c_str(), resourceTypeString.c_str());
 
-                for (int j = 0; j < resourceInfo.size(); j++)
+                for (size_t j = 0; j < resourceInfo.size(); j++)
                 {
                     const ShaderResourceInfo& info = resourceInfo[j];
 
@@ -429,7 +559,7 @@ void GLSLCompiler::WriteBinaryHeaderReflectionData(FILE* fp, const Permutation& 
 
                 fprintf(fp, "static const uint32_t g_%s_%sResourceSets[] = { ", permutationName.c_str(), resourceTypeString.c_str());
 
-                for (int j = 0; j < resourceInfo.size(); j++)
+                for (size_t j = 0; j < resourceInfo.size(); j++)
                 {
                     const ShaderResourceInfo& info = resourceInfo[j];
 
@@ -512,7 +642,7 @@ void GLSLCompiler::WritePermutationHeaderReflectionData(FILE* fp, const Permutat
 {
     IReflectionData* glslReflectionData = dynamic_cast<IReflectionData*>(permutation.reflectionData.get());
 
-    const auto WriteResourceInfo = [](FILE* fp, const int& numResources, const std::string& permutationName, const std::string& resourceTypeString) {
+    const auto WriteResourceInfo = [](FILE* fp, size_t numResources, const std::string& permutationName, const std::string& resourceTypeString) {
         if (numResources == 0)
         {
             fprintf(fp, "0, 0, 0, 0, 0, ");
@@ -520,7 +650,7 @@ void GLSLCompiler::WritePermutationHeaderReflectionData(FILE* fp, const Permutat
         else
         {
             fprintf(fp,
-                    "%i, g_%s_%sResourceNames, g_%s_%sResourceBindings, g_%s_%sResourceCounts, g_%s_%sResourceSets, ",
+                    "%zu, g_%s_%sResourceNames, g_%s_%sResourceBindings, g_%s_%sResourceCounts, g_%s_%sResourceSets, ",
                     numResources,
                     permutationName.c_str(),
                     resourceTypeString.c_str(),

@@ -109,6 +109,17 @@ if "%VULKAN_SDK%"=="" (
     echo    Vulkan SDK - Ready : %VULKAN_SDK%
 )
 
+set glslang_option=
+if not "%VULKAN_SDK%"=="" (
+    if exist "%VULKAN_SDK%\Bin\glslangValidator.exe" (
+        set glslang_option=-DGLSLANG_VALIDATOR="%VULKAN_SDK%\Bin\glslangValidator.exe"
+        echo    glslangValidator - Ready : %VULKAN_SDK%\Bin\glslangValidator.exe
+    )
+)
+if "%glslang_option%"=="" (
+    echo glslangValidator was not found in VULKAN_SDK. Pass -DGLSLANG_VALIDATOR=path\to\glslangValidator.exe if CMake cannot find it.
+)
+
 echo.
 echo Building FidelityFX SDK VK (Standalone) %sdk_build_options% %auto_compile_shaders%
 echo.
@@ -128,7 +139,7 @@ if exist CMakeCache.txt (
     del /S /Q CMakeCache.txt
 )
 
-cmake .. -DFFX_API_BACKEND=VK_X64 %sdk_build_options% %auto_compile_shaders%
+cmake .. -DFFX_API_BACKEND=VK_X64 %sdk_build_options% %auto_compile_shaders% %glslang_option%
 
 cd..
 

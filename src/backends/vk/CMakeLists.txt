@@ -20,7 +20,7 @@
 # OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN
 # THE SOFTWARE.
 
-if(NOT ${FFX_API_VK})
+if(NOT FFX_API_VK)
     return()
 endif()
 
@@ -432,6 +432,9 @@ set_source_files_properties(${PUBLIC_SHADERS} PROPERTIES HEADER_FILE_ONLY TRUE)
 
 file(MAKE_DIRECTORY ${FFX_PASS_SHADER_OUTPUT_PATH})
 
+# Initialize FFX_SC_PERMUTATION_OUTPUTS before shader compilation includes
+set(FFX_SC_PERMUTATION_OUTPUTS "")
+
 if (FFX_AUTO_COMPILE_SHADERS)
     set(FFX_SC_DEPENDENT_TARGET ffx_backend_vk_${FFX_PLATFORM_NAME})
 else()
@@ -491,7 +494,7 @@ endif()
 
 if (FFX_BLUR OR FFX_ALL)
 	target_compile_definitions(ffx_backend_vk_${FFX_PLATFORM_NAME} PRIVATE FFX_BLUR)
-	include (CMakeShadersBlur.txt)
+	include (CMakeShadersBLUR.txt)
 endif()
 
 if (FFX_VRS OR FFX_ALL)
@@ -553,7 +556,14 @@ if (FFX_CLASSIFIER OR FFX_ALL)
     include (CMakeShadersClassifier.txt)
 endif()
 
+if(NOT FFX_SC_EXECUTABLE_OVERRIDE AND NOT TARGET FidelityFX_SC)
+    message(FATAL_ERROR "FidelityFX_SC target is required to compile Vulkan shader permutations")
+endif()
+
 add_custom_target(ffx_shader_permutations_vk DEPENDS ${FFX_SC_PERMUTATION_OUTPUTS})
+if(FFX_SC_TARGET_DEPENDENCY)
+    add_dependencies(ffx_shader_permutations_vk ${FFX_SC_TARGET_DEPENDENCY})
+endif()
 add_dependencies(${FFX_SC_DEPENDENT_TARGET} ffx_shader_permutations_vk)
 
 # Make sure shader builds are a dependency of the backend

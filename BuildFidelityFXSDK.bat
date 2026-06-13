@@ -68,9 +68,9 @@ if /i "%PROCESSOR_ARCHITECTURE%" == "ARM64" (
 echo architecture %arch% detected
 echo.
 
-:: Check if any parameters were passed in and if not, default to DX12 build
+:: Check if any parameters were passed in and if not, default to VK build
 if "%~1"=="" (
-    set cmake_options=-DFFX_API_BACKEND=DX12_%arch% -DFFX_ALL=ON -DFFX_AUTO_COMPILE_SHADERS=1
+    set cmake_options=-DFFX_API_BACKEND=VK_X64 -DFFX_ALL=ON -DFFX_AUTO_COMPILE_SHADERS=1
 ) else (
     set cmake_options=%*
 )

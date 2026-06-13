@@ -22,16 +22,14 @@
 
 #pragma once
 
-#define NOMINMAX
-#define WIN32_LEAN_AND_MEAN
-#include <Windows.h>
-#include <atlcomcli.h>
-#include <dxcapi.h>
-#include <d3dcompiler.h>
 #include <assert.h>
 #include <stdio.h>
+#include <cmath>
+#include <cctype>
+#include <cstdint>
 #include <exception>
 #include <string>
+#include <string_view>
 #include <vector>
 #include <deque>
 #include <thread>
@@ -44,11 +42,11 @@
 #include <iostream>
 #include <algorithm>
 #include <fstream>
-#include <d3d12shader.h>
+#include <memory>
+#include <stdexcept>
 
 #include <filesystem>
 namespace fs = std::filesystem;
 
 #include <process.hpp>
 namespace tpl = TinyProcessLib;
-

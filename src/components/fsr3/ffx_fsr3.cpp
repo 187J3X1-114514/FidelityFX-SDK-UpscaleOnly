@@ -35,7 +35,6 @@
 #include <FidelityFX/gpu/ffx_core.h>
 #include <FidelityFX/gpu/fsr3/ffx_fsr3_resources.h>
 #include <ffx_object_management.h>
-#include "../frameinterpolation/ffx_frameinterpolation_private.h"
 
 #include "ffx_fsr3_private.h"
 #include "../fsr3upscaler/ffx_fsr3upscaler_private.h"
@@ -189,7 +188,7 @@ FfxErrorCode ffxFsr3ContextCreate(FfxFsr3Context* context, FfxFsr3ContextDescrip
 
         // set up Frameinterpolation
         FFX_VALIDATE(ffxFrameInterpolationContextCreate(&contextPrivate->fiContext, &fiDescription));
-        contextPrivate->effectContextIdFrameGeneration = reinterpret_cast<FfxFrameInterpolationContext_Private*>(&contextPrivate->fiContext)->effectContextId;
+        contextPrivate->effectContextIdFrameGeneration = 0;
 
         // set up optical flow resources
         FfxOpticalflowSharedResourceDescriptions ofResourceDescs = {};

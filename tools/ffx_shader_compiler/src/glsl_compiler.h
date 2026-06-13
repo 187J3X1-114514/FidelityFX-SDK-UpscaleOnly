@@ -26,7 +26,7 @@
 
 
 /// The GLSL (GSLang) specialization of <c><i>IShaderBinary</i></c> interface.
-/// Handles everything necessary to export DXC compiled binary shader data.
+/// Handles everything necessary to export SPIR-V shader binary data.
 ///
 /// @ingroup ShaderCompiler
 struct GLSLShaderBinary : public IShaderBinary

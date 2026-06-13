@@ -31,7 +31,7 @@
 /// @ingroup ffxSDK
 
 /// A structure encapsulating a platform agnostic shader binary interface.
-/// Override for each language representation needed (i.e. HLSL, GLSL, etc.)
+/// Override for the GLSL/SPIR-V representation used by this tool.
 ///
 /// @ingroup ShaderCompiler
 struct IShaderBinary
@@ -56,8 +56,7 @@ struct IShaderBinary
     {
     }
 
-    /// Shader binary buffer accessor. Must be overridden for each
-    /// language supported (i.e. HLSL, GLSL, etc.)
+    /// Shader binary buffer accessor. Must be overridden by the GLSL/SPIR-V implementation.
     ///
     /// @returns
     /// Pointer to the internal buffer representation.
@@ -65,8 +64,7 @@ struct IShaderBinary
     /// @ingroup ShaderCompiler
     virtual uint8_t* BufferPointer() = 0;
 
-    /// Queries the shader binary size. Must be overridden for each
-    /// language supported (i.e. HLSL, GLSL, etc.)
+    /// Queries the shader binary size. Must be overridden by the GLSL/SPIR-V implementation.
     ///
     /// @returns
     /// Size of the shader binary
@@ -119,7 +117,7 @@ struct Permutation
     std::string                         hashDigest;                 ///< Shader permutation hash key.
     std::string                         name;                       ///< Shader permutation name.
     std::string                         headerFileName;             ///< Shader permutation header file name.
-    std::vector<std::wstring>           defines;                    ///< Shader permutation defines.
+    std::vector<std::string>            defines;                    ///< Shader permutation defines.
     std::shared_ptr<IShaderBinary>      shaderBinary = nullptr;     ///< Shader permutation compiled binary data.
     std::shared_ptr<IReflectionData>    reflectionData = nullptr;   ///< Shader permutation <c><i>IReflectionData</i></c> data.
 
@@ -129,7 +127,7 @@ struct Permutation
 };
 
 /// A structure defining the compiler interface. Should be sub-classed for each
-/// language supported (i.e. HLSL, GLSL, etc.)
+/// GLSL/SPIR-V compiler backend.
 ///
 /// @ingroup ShaderCompiler
 class ICompiler
@@ -177,8 +175,7 @@ public:
     {
     }
 
-    /// Compiles a shader permutation. Must be overridden for each
-    /// language supported (i.e. HLSL, GLSL, etc.)
+    /// Compiles a shader permutation.
     ///
     /// @param [in]  permutation            The permutation representation to compile
     /// @param [in]  arguments              List of arguments to pass to the compiler
@@ -192,8 +189,7 @@ public:
                          const std::vector<std::string>& arguments,
                          std::mutex&                     writeMutex)                          = 0;
 
-    /// Extracts shader reflection data. Must be overridden for each
-    /// language supported (i.e. HLSL, GLSL, etc.)
+    /// Extracts shader reflection data.
     ///
     /// @param [in]  permutation            The permutation representation to extract reflection for
     /// 
@@ -203,8 +199,7 @@ public:
     /// @ingroup ShaderCompiler
     virtual bool ExtractReflectionData(Permutation& permutation)                              = 0;
 
-    /// Writes reflection header data for shader permutations. Must be overridden for each
-    /// language supported (i.e. HLSL, GLSL, etc.)
+    /// Writes reflection header data for shader permutations.
     ///
     /// @param [in]  fp                     The file to write header information into
     /// @param [in]  permutation            The permutation representation to write to head
@@ -216,8 +211,7 @@ public:
     /// @ingroup ShaderCompiler
     virtual void WriteBinaryHeaderReflectionData(FILE* fp, const Permutation& permutation, std::mutex& writeMutex) = 0;
 
-    /// Writes permutation reflection header data structures for shader permutations. Must be overridden for each
-    /// language supported (i.e. HLSL, GLSL, etc.)
+    /// Writes permutation reflection header data structures for shader permutations.
     ///
     /// @param [in]  fp                     The file to write header data structures into
     /// 
@@ -227,8 +221,7 @@ public:
     /// @ingroup ShaderCompiler
     virtual void WritePermutationHeaderReflectionStructMembers(FILE* fp)                                           = 0;
 
-    /// Writes permutation reflection header data for shader permutations. Must be overridden for each
-    /// language supported (i.e. HLSL, GLSL, etc.)
+    /// Writes permutation reflection header data for shader permutations.
     ///
     /// @param [in]  fp                     The file to write header information into
     /// @param [in]  permutation            The permutation representation to write to head

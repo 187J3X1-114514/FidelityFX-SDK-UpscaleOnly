@@ -1,7 +1,7 @@
 // This file is part of the FidelityFX SDK.
 //
 // Copyright (C) 2024 Advanced Micro Devices, Inc.
-// 
+//
 // Permission is hereby granted, free of charge, to any person obtaining a copy
 // of this software and associated documentation files(the "Software"), to deal
 // in the Software without restriction, including without limitation the rights
@@ -20,111 +20,118 @@
 // OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN
 // THE SOFTWARE.
 
-#include "hlsl_compiler.h"
 #include "glsl_compiler.h"
-#include "utils.h"
 
-#include <Windows.h>
-#include <pathcch.h>
-#include <vector>
-#include <string_view>
-#include <filesystem>
-#include <unordered_set>
-#include <locale>
-#include <stdexcept>
+static const char* const APP_NAME = "FidelityFX-SC";
+static const char* const EXE_NAME = "FidelityFX_SC";
+static const char* const APP_VERSION = "1.0.0";
 
-
-#pragma comment(lib, "pathcch.lib")
-
-static const wchar_t* const APP_NAME    = L"FidelityFX-SC";
-static const wchar_t* const EXE_NAME    = L"FidelityFX_SC";
-static const wchar_t* const APP_VERSION = L"1.0.0";
-
-inline bool Contains(std::wstring_view s, std::wstring_view subS)
+static bool Contains(std::string_view s, std::string_view subS)
 {
-    return s.find(subS) != s.npos;
+    return s.find(subS) != std::string_view::npos;
 }
 
-inline bool Contains(std::string_view s, std::string_view subS)
+static bool StartsWith(std::string_view s, std::string_view subS)
 {
-    return s.find(subS) != s.npos;
+    return s.size() >= subS.size() && s.substr(0, subS.size()) == subS;
 }
 
-inline bool StartsWith(std::wstring_view s, std::wstring_view subS)
+static bool CompilerOptionConsumesNextArg(std::string_view arg)
 {
-    return s.substr(0, subS.size()) == subS;
+    return arg == "-e" || arg == "-S" || arg == "-I" || arg == "--target-env" || arg == "--client";
 }
 
-inline bool StartsWith(std::string_view s, std::string_view subS)
+static std::string Trim(std::string_view value)
 {
-    return s.substr(0, subS.size()) == subS;
+    const auto begin = value.find_first_not_of(" \t\r\n");
+    if (begin == std::string_view::npos)
+        return {};
+
+    const auto end = value.find_last_not_of(" \t\r\n");
+    return std::string(value.substr(begin, end - begin + 1));
 }
 
-inline void Split(std::wstring str, std::wstring_view token, std::vector<std::wstring>& result)
+static void Split(std::string_view str, std::string_view token, std::vector<std::string>& result)
 {
-    while (str.size())
+    size_t start = 0;
+    while (start <= str.size())
     {
-        int index = str.find(token);
-        if (index != std::wstring::npos)
+        const size_t index = str.find(token, start);
+        if (index == std::string_view::npos)
         {
-            result.push_back(str.substr(0, index));
-            str = str.substr(index + token.size());
-            if (str.size() == 0)
-                result.push_back(str);
+            result.push_back(Trim(str.substr(start)));
+            break;
         }
-        else
-        {
-            result.push_back(str);
-            str = L"";
-        }
+
+        result.push_back(Trim(str.substr(start, index - start)));
+        start = index + token.size();
     }
 }
 
-inline bool IsNumeric(std::wstring_view s)
+static bool IsNumeric(std::string_view s)
 {
-    for (wchar_t c : s)
+    if (s.empty())
+        return false;
+
+    for (const unsigned char c : s)
+    {
         if (!std::isdigit(c))
             return false;
-    return !s.empty();
+    }
+
+    return true;
+}
+
+static char ToUpperAscii(char value)
+{
+    return static_cast<char>(std::toupper(static_cast<unsigned char>(value)));
+}
+
+static FILE* OpenFileForWrite(const fs::path& path)
+{
+    const auto pathString = path.string();
+    FILE* fp = std::fopen(pathString.c_str(), "wb");
+    if (!fp)
+        throw std::runtime_error("Failed to open output file: " + path.generic_string());
+
+    return fp;
 }
 
 struct PermutationOption
 {
-    std::wstring              definition;
-    std::string               definitionUtf8;
-    std::vector<std::wstring> values;
-    uint32_t                  numBits;
-    bool                      isNumeric;
-    bool                      foundInShader = false;
+    std::string              definition;
+    std::string              definitionUtf8;
+    std::vector<std::string> values;
+    uint32_t                 numBits = 0;
+    bool                     isNumeric = false;
+    bool                     foundInShader = false;
 };
 
 struct LaunchParameters
 {
     std::vector<PermutationOption> permutationOptions;
-    std::vector<std::wstring>      compilerArgs;
-    std::wstring                   ouputPath;
-    std::wstring                   inputFile;
-    std::wstring                   shaderName;
-    std::wstring                   compiler;
-    std::wstring                   dxcDll;
-    std::wstring                   d3dDll;
-    std::wstring                   glslangExe;
-    std::wstring                   deps;
-    int                            numThreads         = 0;
+    std::vector<std::string>       compilerArgs;
+    std::string                    outputPath;
+    std::string                    inputFile;
+    std::string                    shaderName;
+    std::string                    compiler;
+    std::string                    glslangExe;
+    std::string                    deps;
+    int                            numThreads = 0;
     bool                           generateReflection = false;
-    bool                           embedArguments     = false;
-    bool                           printArguments     = false;
-    bool                           disableLogs        = false;
-    bool                           debugCompile       = false;
+    bool                           embedArguments = false;
+    bool                           printArguments = false;
+    bool                           disableLogs = false;
+    bool                           debugCompile = false;
 
     static void PrintCommandLineSyntax();
-    void        ParseCommandLine(int argCount, const wchar_t* const* args);
+    void        ParseCommandLine(int argCount, const char* const* args);
 
 private:
-    static void ParsePermutationOption(PermutationOption& outPermutationOption, const std::wstring arg);
-    static void ParseString(std::wstring& outCompilerArg, const wchar_t* arg);
-    static void ParseNumThreads(int& outNumThreads, const wchar_t* arg);
-    static void EnsureOutputPathExistsAndMakeCanonical(std::wstring & inoutOutputPath);
+    static void ParsePermutationOption(PermutationOption& outPermutationOption, std::string_view arg);
+    static void ParseString(std::string& outCompilerArg, std::string_view arg);
+    static void ParseNumThreads(int& outNumThreads, std::string_view arg);
+    static void EnsureOutputPathExistsAndMakeCanonical(std::string& inoutOutputPath);
 };
 
 class Application
@@ -139,18 +146,15 @@ private:
     int                                  m_LastPermutationIndex = 0;
     std::unordered_map<int, int>         m_KeyToIndexMap;
     std::unordered_map<std::string, int> m_HashToIndexMap;
-    std::wstring                         m_ShaderFileName;
-    std::wstring                         m_ShaderName;
+    std::string                          m_ShaderFileName;
+    std::string                          m_ShaderName;
 
 public:
-    Application(const LaunchParameters& params);
-    ~Application()
-    {
-    }
+    explicit Application(const LaunchParameters& params);
     void Process();
 
 private:
-    static std::wstring MakeFullPath(const std::wstring& outputPath, const std::wstring& fileName);
+    static fs::path MakeFullPath(const std::string& outputPath, const std::string& fileName);
     void GenerateMacroPermutations(std::deque<Permutation>& permutations);
     void GenerateMacroPermutations(Permutation current, std::deque<Permutation>& permutations, int idx, int curBit);
     void OpenSourceFile();
@@ -160,89 +164,74 @@ private:
     void PrintPermutationArguments(Permutation& permutation);
     void WriteShaderPermutationsHeader();
     void DumpDepfileGCC();
-    void DumpDepfileMSVC();
 };
 
 void LaunchParameters::PrintCommandLineSyntax()
 {
-    wprintf(L"%ls %ls\n", APP_NAME, APP_VERSION);
-    wprintf(L"Command line syntax:\n");
-    wprintf(L"  %ls.exe [Options] <InputFile>\n", EXE_NAME);
-    wprintf(
-        L"Options:\n"
-        L"<CompilerArgs>\n"
-        L"  A list of arguments accepted by the target compiler, separated by spaces.\n"
-        L"-output=<Path>\n"
-        L"  Path to where the shader permutations should be output to.\n"
-        L"-D<Name>\n"
-        L"  Define a macro that is defined in all shader permutations.\n"
-        L"-D<Name>={<Value1>, <Value2>, <Value3> ...}\n"
-        L"  Declare a shader option that will generate permutations with the macro defined using the given values.\n"
-        L"  Use a '-' to define a permutation where no macro is defined.\n"
-        L"-num-threads=<Num>\n"
-        L"  Number of threads to use for generating shaders.\n"
-        L"  Sets to the max number of threads available on the current CPU by default.\n"
-        L"-name=<Name>\n"
-        L"  The name used for prefixing variables in the generated headers.\n"
-        L"  Uses the file name by default.\n"
-        L"-reflection\n"
-        L"  Generate header containing reflection data.\n"
-        L"-embed-arguments\n"
-        L"  Write the compile arguments used for each permutation into their respective headers.\n"
-        L"-print-arguments\n"
-        L"  Print the compile arguments used for each permuations.\n"
-        L"-disable-logs\n"
-        L"  Prevent logging of compile warnings and errors.\n"
-        L"-compiler=<Compiler>\n"
-        L"  Select the compiler to generate permutations from (dxc, gdk.scarlett.x64, gdk.xboxone.x64, fxc, or glslang).\n"
-        L"-dxcdll=<DXC DLL Path>\n"
-        L"  Path to the dxccompiler dll to use.\n"
-        L"-d3ddll=<D3D DLL Path>\n"
-        L"  Path to the d3dcompiler dll to use.\n"
-        L"-glslangexe=<glslangValidator.exe Path>\n"
-        L"  Path to the glslangValidator executable to use.\n"
-        L"-deps=<Format>\n"
-        L"  Dump depfile which recorded the include file dependencies in format of (gcc or msvc).\n"
-        L"-debugcompile\n"
-        L"  Compile shader with debug information.\n"
-        L"-debugcmdline\n"
-        L"  Print all the input arguments.\n"
-    );
+    std::printf("%s %s\n", APP_NAME, APP_VERSION);
+    std::printf("Command line syntax:\n");
+    std::printf("  %s [Options] <InputFile>\n", EXE_NAME);
+    std::printf(
+        "Options:\n"
+        "<CompilerArgs>\n"
+        "  A list of arguments accepted by glslangValidator, separated by spaces.\n"
+        "-output=<Path>\n"
+        "  Path to where the shader permutations should be output to.\n"
+        "-D<Name>\n"
+        "  Define a macro that is defined in all shader permutations.\n"
+        "-D<Name>={<Value1>, <Value2>, <Value3> ...}\n"
+        "  Declare a shader option that will generate permutations with the macro defined using the given values.\n"
+        "  Use a '-' to define a permutation where no macro is defined.\n"
+        "-num-threads=<Num>\n"
+        "  Number of threads to use for generating shaders.\n"
+        "-name=<Name>\n"
+        "  The name used for prefixing variables in the generated headers.\n"
+        "-reflection\n"
+        "  Generate header containing reflection data.\n"
+        "-embed-arguments\n"
+        "  Write the compile arguments used for each permutation into their respective headers.\n"
+        "-print-arguments\n"
+        "  Print the compile arguments used for each permutation.\n"
+        "-disable-logs\n"
+        "  Prevent logging of compile warnings and errors.\n"
+        "-compiler=<Compiler>\n"
+        "  Select the compiler to generate permutations from. Only glslang is supported.\n"
+        "-glslangexe=<glslangValidator Path>\n"
+        "  Path to the glslangValidator executable to use.\n"
+        "-deps=<Format>\n"
+        "  Dump depfile which records include file dependencies. Only gcc is supported.\n"
+        "-debugcompile\n"
+        "  Compile shader with debug information.\n"
+        "-debugcmdline\n"
+        "  Print all input arguments.\n");
 }
 
-void LaunchParameters::ParseCommandLine(int argCount, const wchar_t* const* args)
+void LaunchParameters::ParseCommandLine(int argCount, const char* const* args)
 {
-    int i = 0;
-
-    // For easier debugging
-    std::wstring debugOutput = L"FidelityFX_SC.exe Output:";
-    debugOutput += L"\r\n";
+    std::string debugOutput = "FidelityFX_SC Output:\n";
     for (int count = 0; count < argCount; ++count)
     {
-        // If we want to debug cmd line, don't include the debug cmd in what is spit out (since it's not needed)
-        if (!wcscmp(args[count], L"-debugcmdline"))
+        if (std::string_view(args[count]) == "-debugcmdline")
             continue;
 
         debugOutput += args[count];
-        debugOutput += L" ";
+        debugOutput += " ";
     }
-    debugOutput += L"\r\n";
+    debugOutput += "\n";
 
-    // Options
-    for (; i < argCount; ++i)
+    for (int i = 0; i < argCount; ++i)
     {
-        if (StartsWith(args[i], L"-D"))
-        {
-            if (Contains(args[i], L"{"))
-            {
-                std::wstring allPermutationOptionValues;
+        const std::string_view arg(args[i]);
 
-                // Keep appending the next few arguments which should be the macro values until we hit the closing brace.
-                for (; i < argCount; i++)
+        if (StartsWith(arg, "-D"))
+        {
+            if (Contains(arg, "{"))
+            {
+                std::string allPermutationOptionValues;
+                for (; i < argCount; ++i)
                 {
                     allPermutationOptionValues += args[i];
-
-                    if (Contains(args[i], L"}"))
+                    if (Contains(args[i], "}"))
                         break;
                 }
 
@@ -250,218 +239,196 @@ void LaunchParameters::ParseCommandLine(int argCount, const wchar_t* const* args
                 ParsePermutationOption(permutationOption, allPermutationOptionValues);
                 permutationOptions.push_back(permutationOption);
             }
+            else if (arg == "-D" && i + 1 < argCount)
+            {
+                compilerArgs.emplace_back("-D");
+                compilerArgs.emplace_back(args[++i]);
+            }
             else
             {
-                compilerArgs.push_back(L"-D");
-                std::wstring arg = std::wstring(args[i]);
-                compilerArgs.push_back(arg.substr(2, arg.size() - 2));
+                compilerArgs.emplace_back("-D");
+                compilerArgs.emplace_back(std::string(arg.substr(2)));
             }
         }
-        else if (StartsWith(args[i], L"-debugcmdline"))
-            wprintf(debugOutput.c_str());
-        else if (StartsWith(args[i], L"-num-threads"))
-            ParseNumThreads(numThreads, args[i]);
-        else if (StartsWith(args[i], L"-output"))
-            ParseString(ouputPath, args[i]);
-        else if (StartsWith(args[i], L"-name"))
-            ParseString(shaderName, args[i]);
-        else if (StartsWith(args[i], L"-compiler"))
-            ParseString(compiler, args[i]);
-        else if (StartsWith(args[i], L"-dxcdll"))
-            ParseString(dxcDll, args[i]);
-        else if (StartsWith(args[i], L"-d3ddll"))
-            ParseString(d3dDll, args[i]);
-        else if (StartsWith(args[i], L"-glslangexe"))
-            ParseString(glslangExe, args[i]);
-        else if (StartsWith(args[i], L"-deps"))
-            ParseString(deps, args[i]);
-        else if (std::wstring(args[i]) == L"-reflection")
-            generateReflection = true;
-        else if (std::wstring(args[i]) == L"-embed-arguments")
-            embedArguments = true;
-        else if (std::wstring(args[i]) == L"-print-arguments")
-            printArguments = true;
-        else if (std::wstring(args[i]) == L"-disable-logs")
-            disableLogs = true;
-        else if (std::wstring(args[i]) == L"-debugcompile")
-            debugCompile = true;
-        else if (args[i][0] == L'-')
+        else if (StartsWith(arg, "-debugcmdline"))
         {
-            compilerArgs.push_back(args[i++]);
+            std::printf("%s", debugOutput.c_str());
+        }
+        else if (StartsWith(arg, "-num-threads"))
+            ParseNumThreads(numThreads, arg);
+        else if (StartsWith(arg, "-output"))
+            ParseString(outputPath, arg);
+        else if (StartsWith(arg, "-name"))
+            ParseString(shaderName, arg);
+        else if (StartsWith(arg, "-compiler"))
+            ParseString(compiler, arg);
+        else if (StartsWith(arg, "-glslangexe"))
+            ParseString(glslangExe, arg);
+        else if (StartsWith(arg, "-deps"))
+            ParseString(deps, arg);
+        else if (arg == "-reflection")
+            generateReflection = true;
+        else if (arg == "-embed-arguments")
+            embedArguments = true;
+        else if (arg == "-print-arguments")
+            printArguments = true;
+        else if (arg == "-disable-logs")
+            disableLogs = true;
+        else if (arg == "-debugcompile")
+            debugCompile = true;
+        else if (StartsWith(arg, "-dx") || StartsWith(arg, "-d3d"))
+            throw std::runtime_error("D3D compiler options are not supported in this GLSL-only build.");
+        else if (!arg.empty() && arg[0] == '-')
+        {
+            compilerArgs.emplace_back(arg);
 
-            // Attempt to parse the next arguments in case there are some parameters for the compiler args.
-            for (; i < argCount; i++)
-            {
-                if (args[i][0] == L'-' || i == (argCount - 1))
-                {
-                    i--;
-                    break;
-                }
-                else
-                    compilerArgs.push_back(args[i]);
-            }
+            if (CompilerOptionConsumesNextArg(arg) && i + 1 < argCount)
+                compilerArgs.emplace_back(args[++i]);
         }
         else
-            inputFile = args[i];
-    }
-    EnsureOutputPathExistsAndMakeCanonical(ouputPath);
-}
-
-void LaunchParameters::EnsureOutputPathExistsAndMakeCanonical(std::wstring& inoutOutputPath)
-{
-    std::replace(inoutOutputPath.begin(), inoutOutputPath.end(), L'/', L'\\');
-
-    PWSTR canonicalOutputPath = NULL;
-
-    // Make the path canonical, convert to long path if needed and add the trailing slash
-    HRESULT hr = PathAllocCanonicalize(inoutOutputPath.c_str(), PATHCCH_ALLOW_LONG_PATHS | PATHCCH_ENSURE_TRAILING_SLASH, &canonicalOutputPath);
-    if (hr == S_OK)
-    {
-        PWSTR componentStart = NULL;
-
-        // Find the first character after "root" indicator -- which means a folder (path component) or file
-        hr = PathCchSkipRoot(canonicalOutputPath, &componentStart);
-        if (hr == S_OK)
         {
-            // Try search for the next delimiter
-            wchar_t* componentEnd = wcsstr(componentStart, L"\\");
-
-            // If the delimiter is found, make sure the folder is created
-            while (componentEnd != NULL)
-            {
-                // Temporally replace delimiter '\\' with null-terminator, create directory, and restore the delimiter
-                *componentEnd = L'\0';
-                CreateDirectoryW(canonicalOutputPath, NULL);
-                *componentEnd = L'\\';
-
-                // advance to the next component (file or folder) and try to find the next delimiter (meaning -- it's folder), and repeat the loop.
-                componentStart = componentEnd + 1;
-                componentEnd = wcsstr(componentStart, L"\\");
-            }
+            inputFile = std::string(arg);
         }
-        inoutOutputPath = canonicalOutputPath;
-        LocalFree(canonicalOutputPath);
     }
+
+    EnsureOutputPathExistsAndMakeCanonical(outputPath);
 }
 
-void LaunchParameters::ParsePermutationOption(PermutationOption& outPermutationOption, const std::wstring arg)
+void LaunchParameters::EnsureOutputPathExistsAndMakeCanonical(std::string& inoutOutputPath)
 {
-    size_t equalPos                 = arg.find_first_of(L"=", 0);
-    outPermutationOption.definition = arg.substr(2, equalPos - 2);
-    outPermutationOption.definitionUtf8 = WCharToUTF8(outPermutationOption.definition);
+    if (inoutOutputPath.empty())
+        inoutOutputPath = ".";
 
-    size_t       openBracePos      = arg.find_first_of(L"{", 0);
-    std::wstring multiOptionSubStr = arg.substr(openBracePos + 1, arg.length() - openBracePos - 2);
+    fs::path output = fs::absolute(fs::path(inoutOutputPath));
+    fs::create_directories(output);
+    inoutOutputPath = output.generic_string();
+}
 
-    Split(multiOptionSubStr, L",", outPermutationOption.values);
+void LaunchParameters::ParsePermutationOption(PermutationOption& outPermutationOption, std::string_view arg)
+{
+    const size_t equalPos = arg.find('=');
+    const size_t openBracePos = arg.find('{');
+    const size_t closeBracePos = arg.rfind('}');
 
-    outPermutationOption.isNumeric = true;
+    if (equalPos == std::string_view::npos || openBracePos == std::string_view::npos || closeBracePos == std::string_view::npos || equalPos <= 2)
+        throw std::runtime_error("Invalid permutation option: " + std::string(arg));
 
-    bool hasAnyNumericValue = false;
+    outPermutationOption.definition = std::string(arg.substr(2, equalPos - 2));
+    outPermutationOption.definitionUtf8 = outPermutationOption.definition;
 
-    for (int i = 0; i < outPermutationOption.values.size(); i++)
-    {
-        outPermutationOption.isNumeric &= IsNumeric(outPermutationOption.values[i]);
+    const std::string_view multiOptionSubStr = arg.substr(openBracePos + 1, closeBracePos - openBracePos - 1);
+    Split(multiOptionSubStr, ",", outPermutationOption.values);
 
-        if (outPermutationOption.isNumeric)
-            hasAnyNumericValue = true;
-    }
+    if (outPermutationOption.values.empty())
+        throw std::runtime_error("Permutation option has no values: " + outPermutationOption.definition);
 
-    if (!outPermutationOption.isNumeric && hasAnyNumericValue)
+    const bool allNumeric = std::all_of(outPermutationOption.values.begin(), outPermutationOption.values.end(), [](const std::string& value) {
+        return IsNumeric(value);
+    });
+    const bool anyNumeric = std::any_of(outPermutationOption.values.begin(), outPermutationOption.values.end(), [](const std::string& value) {
+        return IsNumeric(value);
+    });
+
+    if (!allNumeric && anyNumeric)
         throw std::runtime_error("A shader option cannot mix numeric and string values!");
 
-    outPermutationOption.numBits = static_cast<uint32_t>(ceilf(log2f(static_cast<float>(outPermutationOption.values.size()))));
+    outPermutationOption.isNumeric = allNumeric;
+    outPermutationOption.numBits = static_cast<uint32_t>(std::ceil(std::log2(static_cast<double>(outPermutationOption.values.size()))));
 }
 
-void LaunchParameters::ParseString(std::wstring& outCompilerArg, const wchar_t* arg)
+void LaunchParameters::ParseString(std::string& outCompilerArg, std::string_view arg)
 {
-    std::wstring argStr   = std::wstring(arg);
-    size_t       equalPos = argStr.find_first_of(L"=", 0);
-    outCompilerArg        = argStr.substr(equalPos + 1, argStr.length() - equalPos);
+    const size_t equalPos = arg.find('=');
+    if (equalPos == std::string_view::npos)
+        throw std::runtime_error("Expected option in the form -option=value: " + std::string(arg));
+
+    outCompilerArg = std::string(arg.substr(equalPos + 1));
 }
 
-void LaunchParameters::ParseNumThreads(int& outNumThreads, const wchar_t* arg)
+void LaunchParameters::ParseNumThreads(int& outNumThreads, std::string_view arg)
 {
-    std::wstring argStr   = std::wstring(arg);
-    size_t       equalPos = argStr.find_first_of(L"=", 0);
-    outNumThreads         = std::stoi(argStr.substr(equalPos + 1, argStr.length() - equalPos));
+    std::string value;
+    ParseString(value, arg);
+    outNumThreads = std::stoi(value);
 }
 
 Application::Application(const LaunchParameters& params)
-    : m_Params(params) {}
+    : m_Params(params)
+{
+}
 
 void Application::Process()
 {
     OpenSourceFile();
-
     GenerateMacroPermutations(m_MacroPermutations);
 
-    size_t predictedDuplicates = std::count_if(m_MacroPermutations.begin(), m_MacroPermutations.end(), [](const Permutation& p) { return p.identicalTo.has_value(); });
+    const size_t predictedDuplicates = std::count_if(m_MacroPermutations.begin(), m_MacroPermutations.end(), [](const Permutation& p) {
+        return p.identicalTo.has_value();
+    });
+    const size_t totalPermutations = m_MacroPermutations.size();
 
-    size_t totalPermutations = m_MacroPermutations.size();
-
-    std::vector<std::thread> threads;
+    if (totalPermutations == 0)
+        throw std::runtime_error("No shader permutations requested.");
 
     if (m_Params.numThreads == 0)
-        m_Params.numThreads = std::thread::hardware_concurrency();
-    m_Params.numThreads = std::min(m_Params.numThreads, static_cast<int>(totalPermutations - predictedDuplicates));
+        m_Params.numThreads = static_cast<int>(std::thread::hardware_concurrency());
 
-    printf("%s\n", WCharToUTF8(m_ShaderFileName).c_str());
+    if (m_Params.numThreads <= 0)
+        m_Params.numThreads = 1;
 
+    const int realPermutationCount = std::max(1, static_cast<int>(totalPermutations - predictedDuplicates));
+    m_Params.numThreads = std::min(m_Params.numThreads, realPermutationCount);
+
+    std::printf("%s\n", m_ShaderFileName.c_str());
+
+    std::vector<std::thread> threads;
     for (int i = 0; i < (m_Params.numThreads - 1); i++)
-        threads.push_back(std::thread(&Application::ProcessPermutations, this));
+        threads.emplace_back(&Application::ProcessPermutations, this);
 
     ProcessPermutations();
 
-    for (int i = 0; i < (m_Params.numThreads - 1); i++)
-        threads[i].join();
+    for (auto& thread : threads)
+        thread.join();
 
     WriteShaderPermutationsHeader();
 
-    // dump dependencies file if needed
-    if (m_Params.deps == L"gcc")
-        DumpDepfileGCC();
-    else if (m_Params.deps == L"msvc")
-        DumpDepfileMSVC();
-
-    printf("%s: Processed %zu shader permutations, found %zu duplicates (%zu found early).\n",
-           WCharToUTF8(m_ShaderFileName).c_str(),
-           totalPermutations,
-           totalPermutations - size_t(m_LastPermutationIndex),
-           predictedDuplicates);
-    if (totalPermutations - m_LastPermutationIndex < predictedDuplicates)
+    if (m_Params.deps.empty())
     {
-        printf("\nERROR: Predicted %llu duplicates\n\n\n", predictedDuplicates);
     }
+    else if (m_Params.deps == "gcc")
+    {
+        DumpDepfileGCC();
+    }
+    else
+    {
+        throw std::runtime_error("Only gcc depfile format is supported.");
+    }
+
+    std::printf("%s: Processed %zu shader permutations, found %zu duplicates (%zu found early).\n",
+                m_ShaderFileName.c_str(),
+                totalPermutations,
+                totalPermutations - static_cast<size_t>(m_LastPermutationIndex),
+                predictedDuplicates);
 }
 
-std::wstring Application::MakeFullPath(const std::wstring & outputPath, const std::wstring & fileName)
+fs::path Application::MakeFullPath(const std::string& outputPath, const std::string& fileName)
 {
-    // Append file name, optionally converting to long path again, because the outputPath alone could be normal path, but when filename is added -- it could become a long path
-    PWSTR canonicalFileNameRaw = NULL;
-    HRESULT hr = PathAllocCombine(outputPath.c_str(), fileName.c_str(), PATHCCH_ALLOW_LONG_PATHS, &canonicalFileNameRaw);
-
-    if (S_OK == hr)
-    {
-        std::wstring canonicalFileName(canonicalFileNameRaw);
-        LocalFree(canonicalFileNameRaw);
-        return canonicalFileName;
-    }
-    return fileName;
+    return fs::path(outputPath) / fileName;
 }
 
 void Application::GenerateMacroPermutations(std::deque<Permutation>& permutations)
 {
     Permutation temp;
-    temp.sourcePath = WCharToUTF8(m_Params.inputFile);
-    // put the permutation options that appear in shaders first.
-    std::stable_partition(m_Params.permutationOptions.begin(), m_Params.permutationOptions.end(), [](const PermutationOption& opt) { return opt.foundInShader; });
+    temp.sourcePath = m_Params.inputFile;
+    std::stable_partition(m_Params.permutationOptions.begin(), m_Params.permutationOptions.end(), [](const PermutationOption& opt) {
+        return opt.foundInShader;
+    });
     GenerateMacroPermutations(temp, permutations, 0, 0);
 }
 
 void Application::GenerateMacroPermutations(Permutation current, std::deque<Permutation>& permutations, int idx, int curBit)
 {
-    if (idx == m_Params.permutationOptions.size())
+    if (idx == static_cast<int>(m_Params.permutationOptions.size()))
     {
         permutations.push_back(current);
         return;
@@ -469,41 +436,31 @@ void Application::GenerateMacroPermutations(Permutation current, std::deque<Perm
 
     const PermutationOption& currentOption = m_Params.permutationOptions[idx];
 
-    uint32_t size = currentOption.values.size();
-
-    for (int i = 0; i < size; i++)
+    for (uint32_t i = 0; i < currentOption.values.size(); i++)
     {
         Permutation temp = current;
 
         if (!currentOption.foundInShader && !temp.identicalTo.has_value() && i != 0)
-        {
-            // this and all remaining permutations (in this recursion) have identical output to the last real one processed.
             temp.identicalTo = temp.key;
-        }
 
-        if (currentOption.values[i][0] != L'-')
+        if (!currentOption.values[i].empty() && currentOption.values[i][0] != '-')
         {
+            temp.defines.emplace_back("-D");
             if (currentOption.isNumeric)
-            {
-                temp.defines.push_back(L"-D");
-                temp.defines.push_back(currentOption.definition + L"=" + currentOption.values[i]);
-            }
+                temp.defines.emplace_back(currentOption.definition + "=" + currentOption.values[i]);
             else
-            {
-                temp.defines.push_back(L"-D");
-                temp.defines.push_back(currentOption.values[i]);
-            }
+                temp.defines.emplace_back(currentOption.values[i]);
         }
 
         temp.key |= (i << curBit);
 
-        GenerateMacroPermutations(temp, permutations, idx + 1, curBit + currentOption.numBits);
+        GenerateMacroPermutations(temp, permutations, idx + 1, curBit + static_cast<int>(currentOption.numBits));
     }
 }
 
 static bool FindIncludeFilePath(const std::string& includeFile, const std::vector<fs::path>& includeSearchPaths, fs::path& includeFilePath)
 {
-    fs::path localPath = includeFile;
+    const fs::path localPath = includeFile;
     if (fs::exists(localPath))
     {
         includeFilePath = fs::absolute(localPath);
@@ -522,120 +479,70 @@ static bool FindIncludeFilePath(const std::string& includeFile, const std::vecto
 
 void Application::OpenSourceFile()
 {
-    size_t slashPos     = m_Params.inputFile.find_last_of('/');
+    if (m_Params.inputFile.empty())
+        throw std::runtime_error("No input shader file specified.");
 
-    if (slashPos == std::wstring::npos)
-    {
-        slashPos = m_Params.inputFile.find_last_of('\\');
+    const fs::path inputPath = fs::path(m_Params.inputFile);
+    const std::string extension = inputPath.extension().string();
+    if (extension != ".glsl")
+        throw std::runtime_error("Only GLSL shader source files are supported.");
 
-        if (slashPos == std::wstring::npos)
-            slashPos = 0;
-    }
+    if (!m_Params.compiler.empty() && m_Params.compiler != "glslang")
+        throw std::runtime_error("Only glslang is supported in this GLSL-only build.");
 
-    m_ShaderFileName = m_Params.inputFile.substr(slashPos == 0 ? 0 : slashPos + 1, m_Params.inputFile.size() - slashPos - 1);
+    m_ShaderFileName = inputPath.filename().string();
+    m_ShaderName = m_Params.shaderName.empty() ? inputPath.stem().string() : m_Params.shaderName;
 
-    // If a shader name was not provided, use the file name as the shader name.
-    if (m_Params.shaderName.empty())
-    {
-        size_t extensionPos = m_ShaderFileName.find_last_of('.');
-        m_ShaderName        = m_ShaderFileName.substr(0, extensionPos);
-    }
-    else
-        m_ShaderName = m_Params.shaderName;
+    m_Compiler = std::make_unique<GLSLCompiler>(
+        m_Params.glslangExe,
+        m_Params.inputFile,
+        m_ShaderName,
+        m_ShaderFileName,
+        m_Params.outputPath,
+        m_Params.disableLogs,
+        m_Params.debugCompile);
 
-    std::string dxcDll         = WCharToUTF8(m_Params.dxcDll);
-    std::string d3dDll         = WCharToUTF8(m_Params.d3dDll);
-    std::string glslangExe     = WCharToUTF8(m_Params.glslangExe);
-    std::string shaderPath     = WCharToUTF8(m_Params.inputFile);
-    std::string shaderName     = WCharToUTF8(m_ShaderName);
-    std::string shaderFileName = WCharToUTF8(m_ShaderFileName);
-    std::string outputPath     = WCharToUTF8(m_Params.ouputPath);
-
-    if (m_Params.compiler.empty())
-    {
-        // Check file extension
-        size_t       extensionPos = m_Params.inputFile.find_last_of('.');
-        std::wstring extension    = m_Params.inputFile.substr(extensionPos + 1, m_Params.inputFile.size() - extensionPos - 1);
-
-        if (extension == L"hlsl")
-            m_Compiler = std::unique_ptr<HLSLCompiler>(
-                new HLSLCompiler(HLSLCompiler::DXC, dxcDll, shaderPath, shaderName, shaderFileName, outputPath, m_Params.disableLogs, m_Params.debugCompile));
-        else if (extension == L"glsl")
-            m_Compiler = std::unique_ptr<GLSLCompiler>(new GLSLCompiler(glslangExe, shaderPath, shaderName, shaderFileName, outputPath, m_Params.disableLogs, m_Params.debugCompile));
-        else
-            throw std::runtime_error("Unknown shader source file extension. Please use the -compiler option to specify which compiler to use.");
-    }
-    else
-    {
-        if (m_Params.compiler == L"dxc")
-            m_Compiler = std::unique_ptr<HLSLCompiler>(
-                new HLSLCompiler(HLSLCompiler::DXC, dxcDll, shaderPath, shaderName, shaderFileName, outputPath, m_Params.disableLogs, m_Params.debugCompile));
-        else if (m_Params.compiler == L"gdk.scarlett.x64")
-            m_Compiler = std::unique_ptr<HLSLCompiler>(new HLSLCompiler(
-                HLSLCompiler::GDK_SCARLETT_X64, dxcDll, shaderPath, shaderName, shaderFileName, outputPath, m_Params.disableLogs, m_Params.debugCompile));
-        else if (m_Params.compiler == L"gdk.xboxone.x64")
-            m_Compiler = std::unique_ptr<HLSLCompiler>(new HLSLCompiler(
-                HLSLCompiler::GDK_XBOXONE_X64, dxcDll, shaderPath, shaderName, shaderFileName, outputPath, m_Params.disableLogs, m_Params.debugCompile));
-        else if (m_Params.compiler == L"fxc")
-            m_Compiler = std::unique_ptr<HLSLCompiler>(
-                new HLSLCompiler(HLSLCompiler::FXC, d3dDll, shaderPath, shaderName, shaderFileName, outputPath, m_Params.disableLogs, m_Params.debugCompile));
-        else if (m_Params.compiler == L"glslang")
-            m_Compiler = std::unique_ptr<GLSLCompiler>(new GLSLCompiler(glslangExe, shaderPath, shaderName, shaderFileName, outputPath, m_Params.disableLogs, m_Params.debugCompile));
-        else
-            throw std::runtime_error("Unknown compiler requested (valid options: dxc, fxc or glslang)");
-    }
-
-    std::vector<fs::path> includeSearchPaths{};
+    std::vector<fs::path> includeSearchPaths{inputPath.parent_path()};
     for (size_t i = 0; i < m_Params.compilerArgs.size(); i++)
     {
-        auto& arg = m_Params.compilerArgs[i];
-        if (arg == L"-I" && i + 1 < m_Params.compilerArgs.size())
-        {
+        const auto& arg = m_Params.compilerArgs[i];
+        if (arg == "-I" && i + 1 < m_Params.compilerArgs.size())
             includeSearchPaths.emplace_back(m_Params.compilerArgs[++i]);
-        }
-        else if (StartsWith(arg, L"-I "))
-        {
+        else if (StartsWith(arg, "-I "))
             includeSearchPaths.emplace_back(arg.substr(3));
-        }
-        else if (StartsWith(arg, L"-I"))
-        {
+        else if (StartsWith(arg, "-I"))
             includeSearchPaths.emplace_back(arg.substr(2));
-        }
     }
 
-    // early filter for duplicate permutations
-    // find out which of the permutation options are mentioned in the file (+includes).
-    if (m_Params.permutationOptions.size() > 0)
+    if (!m_Params.permutationOptions.empty())
     {
-        std::vector<std::string> searchFiles{shaderPath};
-        std::unordered_set<fs::path> searchedFiles{};
+        std::vector<std::string> searchFiles{m_Params.inputFile};
+        std::unordered_set<std::string> searchedFiles{};
         size_t numDefsFound = 0;
         while (!searchFiles.empty() && numDefsFound < m_Params.permutationOptions.size())
         {
             auto sourceFilename = searchFiles.back();
             searchFiles.pop_back();
             if (!searchedFiles.emplace(sourceFilename).second)
-            {
-                // already searched this file.
                 continue;
-            }
 
             std::ifstream source{sourceFilename};
             std::string line;
             while (std::getline(source, line))
             {
-                auto startOfLine = line.find_first_not_of(" \t");
+                const auto startOfLine = line.find_first_not_of(" \t");
                 std::string_view trimmedLine = std::string_view(line).substr(startOfLine > line.size() ? 0 : startOfLine);
                 if (StartsWith(trimmedLine, "#include"))
                 {
-                    auto startOfFile = std::min(trimmedLine.find('"'), trimmedLine.find('<')) + 1;
-                    auto endOfFile = std::min(trimmedLine.rfind('"'), trimmedLine.rfind('>'));
-                    auto filename = trimmedLine.substr(startOfFile, endOfFile - startOfFile);
-
-                    fs::path includeFilePath;
-                    if (FindIncludeFilePath(std::string(filename), includeSearchPaths, includeFilePath))
+                    const auto firstQuote = std::min(trimmedLine.find('"'), trimmedLine.find('<'));
+                    const auto lastQuote = std::min(trimmedLine.rfind('"'), trimmedLine.rfind('>'));
+                    if (firstQuote != std::string_view::npos && lastQuote != std::string_view::npos && firstQuote < lastQuote)
                     {
-                        searchFiles.push_back(includeFilePath.string());
+                        const auto filename = trimmedLine.substr(firstQuote + 1, lastQuote - firstQuote - 1);
+
+                        fs::path includeFilePath;
+                        if (FindIncludeFilePath(std::string(filename), includeSearchPaths, includeFilePath))
+                            searchFiles.push_back(includeFilePath.generic_string());
                     }
                 }
 
@@ -659,29 +566,20 @@ void Application::OpenSourceFile()
 
 void Application::ProcessPermutations()
 {
-    bool running = true;
-
-    // Look over the permutations and compile each one
     while (true)
     {
-        m_ReadMutex.lock();
-
         Permutation permutation;
 
-        if (m_MacroPermutations.empty())
-            running = false;
-        else
         {
+            std::lock_guard<std::mutex> guard(m_ReadMutex);
+            if (m_MacroPermutations.empty())
+                return;
+
             permutation = m_MacroPermutations.back();
             m_MacroPermutations.pop_back();
         }
 
-        m_ReadMutex.unlock();
-
-        if (running)
-            CompilePermutation(permutation);
-        else
-            break;
+        CompilePermutation(permutation);
     }
 }
 
@@ -693,219 +591,132 @@ void Application::CompilePermutation(Permutation& permutation)
 
         if (auto it = m_KeyToIndexMap.find(*permutation.identicalTo); it != m_KeyToIndexMap.end())
         {
-            auto index = it->second;
-            m_KeyToIndexMap[permutation.key] = index;
+            m_KeyToIndexMap[permutation.key] = it->second;
             return;
         }
-        else
-        {
-            guard.unlock();
-            // add the permutation back to the end of the queue.
-            std::lock_guard<std::mutex> readGuard(m_ReadMutex);
-            m_MacroPermutations.push_front(permutation);
-            return;
-        }
+
+        guard.unlock();
+        std::lock_guard<std::mutex> readGuard(m_ReadMutex);
+        m_MacroPermutations.push_front(permutation);
+        return;
     }
 
-    // ------------------------------------------------------------------------------------------------
-    // Setup compiler args.
-    // ------------------------------------------------------------------------------------------------
-    std::vector<std::string> args = {};
+    std::vector<std::string> args;
+    args.insert(args.end(), permutation.defines.begin(), permutation.defines.end());
+    args.insert(args.end(), m_Params.compilerArgs.begin(), m_Params.compilerArgs.end());
 
-    for (const std::wstring& arg : permutation.defines)
-        args.push_back(WCharToUTF8(arg));
-
-    for (const std::wstring& arg : m_Params.compilerArgs)
-        args.push_back(WCharToUTF8(arg));
-
-    // ------------------------------------------------------------------------------------------------
-    // Print compiler args if requested.
-    // ------------------------------------------------------------------------------------------------
     if (m_Params.printArguments)
         PrintPermutationArguments(permutation);
 
-    // ------------------------------------------------------------------------------------------------
-    // Compile it with specified arguments.
-    // ------------------------------------------------------------------------------------------------
     if (!m_Compiler->Compile(permutation, args, m_WriteMutex))
-    {   
-        fprintf(stderr, "failed to compile shader : %s\n", permutation.sourcePath.generic_string().c_str());
+    {
+        std::fprintf(stderr, "failed to compile shader : %s\n", permutation.sourcePath.generic_string().c_str());
         throw std::runtime_error("failed to compile shader: " + permutation.sourcePath.generic_string());
     }
-        
 
-    // ------------------------------------------------------------------------------------------------
-    // Retrieve reflection data
-    // ------------------------------------------------------------------------------------------------
     if (m_Params.generateReflection)
         m_Compiler->ExtractReflectionData(permutation);
 
     bool shouldWrite = false;
 
-    m_WriteMutex.lock();
-
-    // If a permutation with the same shader hash was previously inserted, we can skip writting this to disk.
-    if (m_HashToIndexMap.find(permutation.hashDigest) == m_HashToIndexMap.end())
     {
-        shouldWrite = true;
+        std::lock_guard<std::mutex> guard(m_WriteMutex);
+        if (m_HashToIndexMap.find(permutation.hashDigest) == m_HashToIndexMap.end())
+        {
+            shouldWrite = true;
+            m_HashToIndexMap[permutation.hashDigest] = m_LastPermutationIndex++;
+            m_UniquePermutations.push_back(permutation);
+            m_UniquePermutations.back().shaderBinary.reset();
+        }
 
-        // Assign an index to the current unique permutation.
-        m_HashToIndexMap[permutation.hashDigest] = m_LastPermutationIndex++;
-
-        // Add the unique permutations to a vector to make writing the permutations header easier.
-        m_UniquePermutations.push_back(permutation);
-
-        m_UniquePermutations.back().shaderBinary.reset();
+        m_KeyToIndexMap[permutation.key] = m_HashToIndexMap[permutation.hashDigest];
     }
 
-    // An extra map to make looking up the index of a permutation with its' shader key much easier.
-    m_KeyToIndexMap[permutation.key] = m_HashToIndexMap[permutation.hashDigest];
-
-    m_WriteMutex.unlock();
-
-    // ------------------------------------------------------------------------------------------------
-    // Write shader binary
-    // ------------------------------------------------------------------------------------------------
     if (shouldWrite)
         WriteShaderBinaryHeader(permutation);
 
     permutation.shaderBinary.reset();
 }
 
-
 void Application::WriteShaderBinaryHeader(Permutation& permutation)
 {
-    std::string  permutationName = WCharToUTF8(m_ShaderName) + "_" + permutation.hashDigest;
-    std::wstring headerFileName  = UTF8ToWChar(permutationName) + L".h";
+    const std::string permutationName = m_ShaderName + "_" + permutation.hashDigest;
+    const fs::path outputPath = MakeFullPath(m_Params.outputPath, permutationName + ".h");
 
-    FILE* fp = NULL;
+    FILE* fp = OpenFileForWrite(outputPath);
 
-    std::wstring outputPath = MakeFullPath(m_Params.ouputPath, headerFileName);
+    std::fprintf(fp, "// %s.h.\n", permutationName.c_str());
+    std::fprintf(fp, "// Auto generated by FidelityFX-SC.\n\n");
 
-    _wfopen_s(&fp, outputPath.c_str(), L"wb");
-
-    // ------------------------------------------------------------------------------------------------
-    // Write autogen comment
-    // ------------------------------------------------------------------------------------------------#
-    fprintf(fp, "// %s.h.\n", permutationName.c_str());
-    fprintf(fp, "// Auto generated by FidelityFX-SC.\n\n");
-
-    // ------------------------------------------------------------------------------------------------
-    // Write compiler args
-    // ------------------------------------------------------------------------------------------------
     if (m_Params.embedArguments)
     {
-        for (int i = 0; i < m_Params.compilerArgs.size(); i++)
+        for (const std::string& arg : m_Params.compilerArgs)
         {
-            std::string arg = WCharToUTF8(m_Params.compilerArgs[i]);
-
-            if (arg[0] == '-')
+            if (!arg.empty() && arg[0] == '-')
             {
-                fprintf(fp, "\n// %s", arg.c_str());
-
-                if (arg[1] != 'D')
-                    fprintf(fp, " ");
+                std::fprintf(fp, "\n// %s", arg.c_str());
+                if (arg.size() < 2 || arg[1] != 'D')
+                    std::fprintf(fp, " ");
             }
             else
-                fprintf(fp, "%s", arg.c_str());
+                std::fprintf(fp, "%s", arg.c_str());
         }
-    }
 
-    // ------------------------------------------------------------------------------------------------
-    // Write shader options
-    // ------------------------------------------------------------------------------------------------
-    if (m_Params.embedArguments)
-    {
-        for (int32_t i = 0; i < permutation.defines.size(); i++)
+        for (const std::string& arg : permutation.defines)
         {
-            std::string arg = WCharToUTF8(permutation.defines[i]);
-
-            if (arg[0] == '-')
+            if (!arg.empty() && arg[0] == '-')
             {
-                fprintf(fp, "\n// %s", arg.c_str());
-
-                if (arg[1] != 'D')
-                    fprintf(fp, " ");
+                std::fprintf(fp, "\n// %s", arg.c_str());
+                if (arg.size() < 2 || arg[1] != 'D')
+                    std::fprintf(fp, " ");
             }
             else
-                fprintf(fp, "%s", arg.c_str());
+                std::fprintf(fp, "%s", arg.c_str());
         }
 
-        fprintf(fp, "\n\n");
+        std::fprintf(fp, "\n\n");
     }
 
-    // ------------------------------------------------------------------------------------------------
-    // Write reflection data
-    // ------------------------------------------------------------------------------------------------
     if (m_Params.generateReflection)
         m_Compiler->WriteBinaryHeaderReflectionData(fp, permutation, m_WriteMutex);
 
-    // ------------------------------------------------------------------------------------------------
-    // Write shader binary
-    // ------------------------------------------------------------------------------------------------
-    int32_t shaderBinarySize = permutation.shaderBinary->BufferSize();
-    uint8_t* shaderBinary     = permutation.shaderBinary->BufferPointer();
+    const auto shaderBinarySize = static_cast<int32_t>(permutation.shaderBinary->BufferSize());
+    uint8_t* shaderBinary = permutation.shaderBinary->BufferPointer();
 
-    fprintf(fp, "static const uint32_t g_%s_size = %d;\n\n", permutationName.c_str(), (int)shaderBinarySize);
-
-    fprintf(fp, "static const unsigned char g_%s_data[] = {\n", permutationName.c_str());
+    std::fprintf(fp, "static const uint32_t g_%s_size = %d;\n\n", permutationName.c_str(), static_cast<int>(shaderBinarySize));
+    std::fprintf(fp, "static const unsigned char g_%s_data[] = {\n", permutationName.c_str());
 
     for (int32_t i = 0; i < shaderBinarySize; ++i)
-        fprintf(fp, "0x%02x%s", shaderBinary[i], i == shaderBinarySize - 1 ? "" : ((i + 1) % 16 == 0 ? ",\n" : ","));
+        std::fprintf(fp, "0x%02x%s", shaderBinary[i], i == shaderBinarySize - 1 ? "" : ((i + 1) % 16 == 0 ? ",\n" : ","));
 
-    fprintf(fp, "\n};\n\n");
-
-    fclose(fp);
+    std::fprintf(fp, "\n};\n\n");
+    std::fclose(fp);
 }
 
 void Application::PrintPermutationArguments(Permutation& permutation)
 {
-    m_WriteMutex.lock();
+    std::lock_guard<std::mutex> guard(m_WriteMutex);
 
-    printf("Permutation Arguments: ");
+    std::printf("Permutation Arguments: ");
 
     if (m_Params.generateReflection)
-        printf("-reflection ");
+        std::printf("-reflection ");
 
-    // ------------------------------------------------------------------------------------------------
-    // Print compiler args
-    // ------------------------------------------------------------------------------------------------
-    if (m_Params.printArguments)
+    for (const std::string& arg : m_Params.compilerArgs)
     {
-        for (int i = 0; i < m_Params.compilerArgs.size(); i++)
-        {
-            std::string arg = WCharToUTF8(m_Params.compilerArgs[i]);
-
-            printf("%s", arg.c_str());
-
-            if (arg[1] != 'D')
-                printf(" ");
-        }
+        std::printf("%s", arg.c_str());
+        if (arg.size() < 2 || arg[1] != 'D')
+            std::printf(" ");
     }
 
-    // ------------------------------------------------------------------------------------------------
-    // Print shader options
-    // ------------------------------------------------------------------------------------------------
-    if (m_Params.printArguments)
+    for (const std::string& arg : permutation.defines)
     {
-        for (int32_t i = 0; i < permutation.defines.size(); i++)
-        {
-            std::string arg = WCharToUTF8(permutation.defines[i]);
-
-            printf("%s", arg.c_str());
-
-            if (arg[1] != 'D')
-                printf(" ");
-        }
+        std::printf("%s", arg.c_str());
+        if (arg.size() < 2 || arg[1] != 'D')
+            std::printf(" ");
     }
 
-    std::string outputPath = WCharToUTF8(m_Params.ouputPath);
-
-    printf("-output=%s", outputPath.c_str());
-
-    printf("\n\n");
-
-    m_WriteMutex.unlock();
+    std::printf("-output=%s\n\n", m_Params.outputPath.c_str());
 }
 
 void Application::WriteShaderPermutationsHeader()
@@ -913,133 +724,83 @@ void Application::WriteShaderPermutationsHeader()
     if (m_UniquePermutations.empty())
         throw std::runtime_error("No shader permutations generated due to errors!");
 
-    std::string shaderName = WCharToUTF8(m_ShaderName);
+    const std::string shaderName = m_ShaderName;
+    const fs::path outputPath = MakeFullPath(m_Params.outputPath, m_ShaderName + "_permutations.h");
+    FILE* fp = OpenFileForWrite(outputPath);
 
-    FILE* fp = NULL;
+    for (const Permutation& permutation : m_UniquePermutations)
+        std::fprintf(fp, "#include \"%s\"\n", permutation.headerFileName.c_str());
 
-    std::wstring outputPath = MakeFullPath(m_Params.ouputPath, m_ShaderName + L"_permutations.h");
+    std::fprintf(fp, "\n");
 
-    _wfopen_s(&fp, outputPath.c_str(), L"wb");
-
-    // ------------------------------------------------------------------------------------------------
-    // Write header includes
-    // ------------------------------------------------------------------------------------------------
-    for (int i = 0; i < m_UniquePermutations.size(); i++)
+    for (const PermutationOption& option : m_Params.permutationOptions)
     {
-        const Permutation& permutation = m_UniquePermutations[i];
-
-        fprintf(fp, "#include \"%s\"\n", permutation.headerFileName.c_str());
-    }
-
-    fprintf(fp, "\n");
-
-    // ------------------------------------------------------------------------------------------------
-    // Write shader option enums
-    // ------------------------------------------------------------------------------------------------
-    for (int i = 0; i < m_Params.permutationOptions.size(); i++)
-    {
-        const PermutationOption& option = m_Params.permutationOptions[i];
-
         if (!option.isNumeric)
         {
-            std::string enumName = WCharToUTF8(option.definition);
+            std::string enumName = option.definition;
+            std::fprintf(fp, "typedef enum %s {\n", enumName.c_str());
 
-            fprintf(fp, "typedef enum %s {\n", enumName.c_str());
+            std::string enumNameUpper = enumName;
+            std::transform(enumNameUpper.begin(), enumNameUpper.end(), enumNameUpper.begin(), ToUpperAscii);
 
-            for (int j = 0; j < option.values.size(); j++)
+            for (size_t j = 0; j < option.values.size(); j++)
             {
-                std::transform(enumName.begin(), enumName.end(), enumName.begin(), ::toupper);
+                std::string valueString = option.values[j];
+                std::transform(valueString.begin(), valueString.end(), valueString.begin(), ToUpperAscii);
+                valueString = "OPT_" + enumNameUpper + "_" + valueString + " = " + std::to_string(j);
 
-                std::string valueString = WCharToUTF8(option.values[j]);
-                std::transform(valueString.begin(), valueString.end(), valueString.begin(), ::toupper);
-                valueString = "OPT_" + enumName + "_" + valueString + " = " + std::to_string(j);
-
-                if (j == option.values.size() - 1)
-                    fprintf(fp, "    %s\n", valueString.c_str());
-                else
-                    fprintf(fp, "    %s,\n", valueString.c_str());
+                std::fprintf(fp, "    %s%s\n", valueString.c_str(), j == option.values.size() - 1 ? "" : ",");
             }
 
-            fprintf(fp, "} %s;\n\n", enumName.c_str());
+            std::fprintf(fp, "} %s;\n\n", enumName.c_str());
         }
     }
 
-    // ------------------------------------------------------------------------------------------------
-    // Write shader key union
-    // ------------------------------------------------------------------------------------------------
-    std::string unionName = shaderName + "_PermutationKey";
+    const std::string unionName = shaderName + "_PermutationKey";
+    std::fprintf(fp, "typedef union %s {\n", unionName.c_str());
+    std::fprintf(fp, "    struct {\n");
 
-    fprintf(fp, "typedef union %s {\n", unionName.c_str());
+    for (const PermutationOption& option : m_Params.permutationOptions)
+        std::fprintf(fp, "        uint32_t %s : %i;\n", option.definition.c_str(), option.numBits);
 
-    fprintf(fp, "    struct {\n");
+    std::fprintf(fp, "    };\n");
+    std::fprintf(fp, "    uint32_t index;\n");
+    std::fprintf(fp, "} %s;\n\n", unionName.c_str());
 
-    for (int i = 0; i < m_Params.permutationOptions.size(); i++)
-    {
-        const PermutationOption& option = m_Params.permutationOptions[i];
-
-        std::string enumName = WCharToUTF8(option.definition);
-
-        fprintf(fp, "        uint32_t %s : %i;\n", enumName.c_str(), option.numBits);
-    }
-
-    fprintf(fp, "    };\n");
-    fprintf(fp, "    uint32_t index;\n");
-    fprintf(fp, "} %s;\n\n", unionName.c_str());
-
-    // ------------------------------------------------------------------------------------------------
-    // Write permutation info struct
-    // ------------------------------------------------------------------------------------------------
-    fprintf(fp, "typedef struct %s_PermutationInfo {\n", shaderName.c_str());
-    fprintf(fp, "    const uint32_t       blobSize;\n");
-    fprintf(fp, "    const unsigned char* blobData;\n\n");
+    std::fprintf(fp, "typedef struct %s_PermutationInfo {\n", shaderName.c_str());
+    std::fprintf(fp, "    const uint32_t       blobSize;\n");
+    std::fprintf(fp, "    const unsigned char* blobData;\n\n");
 
     if (m_Params.generateReflection)
         m_Compiler->WritePermutationHeaderReflectionStructMembers(fp);
 
-    fprintf(fp, "} %s_PermutationInfo;\n\n", shaderName.c_str());
+    std::fprintf(fp, "} %s_PermutationInfo;\n\n", shaderName.c_str());
 
-    // ------------------------------------------------------------------------------------------------
-    // Write indirection table
-    // ------------------------------------------------------------------------------------------------
     uint32_t usedBits = 0;
-
     for (const auto& option : m_Params.permutationOptions)
         usedBits += option.numBits;
 
-    uint32_t totalPossiblePermutations = pow(2, usedBits);
+    const uint32_t totalPossiblePermutations = usedBits >= 32 ? 0xffffffffu : (1u << usedBits);
 
-    fprintf(fp, "static const uint32_t g_%s_IndirectionTable[] = {\n", shaderName.c_str());
+    std::fprintf(fp, "static const uint32_t g_%s_IndirectionTable[] = {\n", shaderName.c_str());
+    for (uint32_t i = 0; i < totalPossiblePermutations; i++)
+        std::fprintf(fp, "    %i,\n", m_KeyToIndexMap.find(i) == m_KeyToIndexMap.end() ? 0 : m_KeyToIndexMap[i]);
+    std::fprintf(fp, "};\n\n");
 
-    for (int i = 0; i < totalPossiblePermutations; i++)
-        fprintf(fp, "    %i,\n", m_KeyToIndexMap.find(i) == m_KeyToIndexMap.end() ? 0 : m_KeyToIndexMap[i]);
-
-    fprintf(fp, "};\n\n");
-
-    // ------------------------------------------------------------------------------------------------
-    // Write permutation info table
-    // ------------------------------------------------------------------------------------------------
-    if (m_UniquePermutations.size() > 0)
+    std::fprintf(fp, "static const %s_PermutationInfo g_%s_PermutationInfo[] = {\n", shaderName.c_str(), shaderName.c_str());
+    for (const Permutation& permutation : m_UniquePermutations)
     {
-        fprintf(fp, "static const %s_PermutationInfo g_%s_PermutationInfo[] = {\n", shaderName.c_str(), shaderName.c_str());
+        const std::string permutationName = shaderName + "_" + permutation.hashDigest;
+        std::fprintf(fp, "    { g_%s_size, g_%s_data, ", permutationName.c_str(), permutationName.c_str());
 
-        for (int i = 0; i < m_UniquePermutations.size(); i++)
-        {
-            const Permutation& permutation = m_UniquePermutations[i];
+        if (m_Params.generateReflection)
+            m_Compiler->WritePermutationHeaderReflectionData(fp, permutation);
 
-            std::string permutationName = shaderName + "_" + permutation.hashDigest;
-
-            fprintf(fp, "    { g_%s_size, g_%s_data, ", permutationName.c_str(), permutationName.c_str());
-
-            if (m_Params.generateReflection)
-                m_Compiler->WritePermutationHeaderReflectionData(fp, permutation);
-
-            fprintf(fp, "},\n");
-        }
-
-        fprintf(fp, "};\n\n");
+        std::fprintf(fp, "},\n");
     }
+    std::fprintf(fp, "};\n\n");
 
-    fclose(fp);
+    std::fclose(fp);
 }
 
 void Application::DumpDepfileGCC()
@@ -1048,43 +809,22 @@ void Application::DumpDepfileGCC()
         throw std::runtime_error("No shader permutations generated due to errors!");
 
     std::unordered_set<std::string> totalDependencies;
-
-    for (auto& permutation : m_UniquePermutations)
-    {
+    for (const auto& permutation : m_UniquePermutations)
         totalDependencies.insert(permutation.dependencies.begin(), permutation.dependencies.end());
-    }
 
-    std::string shaderName = WCharToUTF8(m_ShaderName);
+    const fs::path outputFilename = fs::absolute(MakeFullPath(m_Params.outputPath, m_ShaderName + "_permutations.h"));
+    const fs::path depfilePath = outputFilename.string() + ".d";
 
-    FILE* fp = NULL;
+    FILE* fp = OpenFileForWrite(depfilePath);
 
-    std::wstring outputFilename = MakeFullPath(m_Params.ouputPath, m_ShaderName + L"_permutations.h");
-    std::wstring depfilePath = outputFilename + L".d";
+    std::fprintf(fp, "%s:", outputFilename.generic_string().c_str());
+    for (const auto& dependency : totalDependencies)
+        std::fprintf(fp, " %s", dependency.c_str());
 
-    _wfopen_s(&fp, depfilePath.c_str(), L"wb");
-
-    fs::path output = WCharToUTF8(outputFilename);
-
-    output = fs::absolute(output);
-
-    fprintf(fp, "%s:", output.generic_string().c_str());
-
-    for (auto& dependency : totalDependencies)
-    {
-        fprintf(fp, " %s", dependency.c_str());
-    }
-
-    fclose(fp);
+    std::fclose(fp);
 }
 
-void Application::DumpDepfileMSVC()
-{
-    assert(false);
-
-    printf("MSVC depfile not implemented yet.\n");
-}
-
-int wmain(int argc, wchar_t** argv)
+int main(int argc, char** argv)
 {
     try
     {
@@ -1103,9 +843,9 @@ int wmain(int argc, wchar_t** argv)
         return 0;
     }
     catch (const std::exception& ex)
-    {   
-        fprintf(stderr, "ffx_sc failed: %s\n", ex.what());
-        fflush(stderr);
+    {
+        std::fprintf(stderr, "ffx_sc failed: %s\n", ex.what());
+        std::fflush(stderr);
         return -1;
     }
 }
