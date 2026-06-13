@@ -87,8 +87,6 @@ endif()
 
 if(FFX_FSR3)
     option(FFX_FSR3UPSCALER "Build FFX FSR3 Upscaler API" ON)
-    option(FFX_FI "Build FFX Frame Interpolation API" OFF)
-    option(FFX_OF "Build FFX Optical Flow API" OFF)
 endif()
 
 if(FFX_SSSR)
@@ -96,9 +94,13 @@ if(FFX_SSSR)
 endif()
 
 # Add required compile definitions.
-add_compile_definitions(_UNICODE)
-add_compile_definitions(UNICODE)
-add_compile_definitions(_DISABLE_CONSTEXPR_MUTEX_CONSTRUCTOR)
+if(WIN32)
+    add_compile_definitions(_UNICODE)
+    add_compile_definitions(UNICODE)
+endif()
+if(MSVC)
+    add_compile_definitions(_DISABLE_CONSTEXPR_MUTEX_CONSTRUCTOR)
+endif()
 
 # Setup common variables.
 set(FFX_INCLUDE_PATH ${CMAKE_CURRENT_SOURCE_DIR}/include)

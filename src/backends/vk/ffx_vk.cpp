@@ -27,13 +27,19 @@
 #include <ffx_shader_blobs.h>
 #include <ffx_breadcrumbs_list.h>
 
+#include <cmath>
+#include <cstdlib>
+#include <cwchar>
+#include <new>
+
 #ifdef _WIN32
 #include <windows.h>
-#else
-#include <codecvt>  // this is deprecated so it's just a fallback solution
 #endif  // _WIN32
 
 #include <vulkan/vulkan.h>
+
+using std::floor;
+using std::log2;
 
 // prototypes for functions in the interface
 FfxVersionNumber       GetSDKVersionVK(FfxInterface* backendInterface);
@@ -341,7 +347,7 @@ FfxErrorCode ffxGetInterfaceVK(
     backendInterface->fpBreadcrumbsWrite = BreadcrumbsWriteVK;
     backendInterface->fpBreadcrumbsPrintDeviceInfo = BreadcrumbsPrintDeviceInfoVK;
     backendInterface->fpRegisterConstantBufferAllocator = RegisterConstantBufferAllocatorVK;
-    backendInterface->fpSwapChainConfigureFrameGeneration = ffxSetFrameGenerationConfigToSwapchainVK;
+    backendInterface->fpSwapChainConfigureFrameGeneration = nullptr;
 
     // Memory assignments
     backendInterface->scratchBuffer = scratchBuffer;
@@ -1127,14 +1133,18 @@ void ConvertUTF16ToUTF8(const wchar_t* inputName, char* outputBuffer, size_t out
 void ConvertUTF8ToUTF16(const char* inputName, wchar_t* outputBuffer, size_t outputLen)
 {
     memset(outputBuffer, 0, outputLen * sizeof(wchar_t));
-    std::wstring_convert<std::codecvt_utf8<wchar_t>, wchar_t> converter;
-    wcscpy_s(outputBuffer, outputLen, converter.from_bytes(inputName).c_str());
+    if (inputName && outputBuffer && outputLen > 0)
+    {
+        mbstowcs(outputBuffer, inputName, outputLen - 1);
+    }
 }
 void ConvertUTF16ToUTF8(const wchar_t* inputName, char* outputBuffer, size_t outputLen)
 {
     memset(outputBuffer, 0, outputLen * sizeof(char));
-    std::wstring_convert<std::codecvt_utf8<wchar_t>, wchar_t> converter;
-    strcpy_s(outputBuffer, outputLen, converter.to_bytes(inputName).c_str());
+    if (inputName && outputBuffer && outputLen > 0)
+    {
+        wcstombs(outputBuffer, inputName, outputLen - 1);
+    }
 }
 #endif  // _WIN32
 

@@ -21,6 +21,7 @@
 // THE SOFTWARE.
 
 #include <FidelityFX/host/ffx_assert.h>
+#include <stdio.h>
 #include <stdlib.h>  // for malloc()
 
 #ifdef _WIN32
@@ -28,7 +29,6 @@
 #define WIN32_LEAN_AND_MEAN
 #endif
 #include <windows.h>  // required for OutputDebugString()
-#include <stdio.h>    // required for sprintf_s
 #endif                // #ifndef _WIN32
 
 static FfxAssertCallback s_assertCallback;
@@ -48,7 +48,6 @@ bool ffxAssertReport(const char* file, int32_t line, const char* condition, cons
         return true;
     }
 
-#ifdef _WIN32
     // form the final assertion string and output to the TTY.
     const size_t bufferSize = snprintf(NULL, 0, "%s(%d): ASSERTION FAILED. %s\n", file, line, message ? message : condition) + 1;
     char*        tempBuf    = (char*)malloc(bufferSize);
@@ -58,25 +57,31 @@ bool ffxAssertReport(const char* file, int32_t line, const char* condition, cons
     }
 
     if (!message) {
+#ifdef _WIN32
         sprintf_s(tempBuf, bufferSize, "%s(%d): ASSERTION FAILED. %s\n", file, line, condition);
+#else
+        snprintf(tempBuf, bufferSize, "%s(%d): ASSERTION FAILED. %s\n", file, line, condition);
+#endif
     } else {
+#ifdef _WIN32
         sprintf_s(tempBuf, bufferSize, "%s(%d): ASSERTION FAILED. %s\n", file, line, message);
+#else
+        snprintf(tempBuf, bufferSize, "%s(%d): ASSERTION FAILED. %s\n", file, line, message);
+#endif
     }
 
     if (!s_assertCallback) {
+#ifdef _WIN32
         OutputDebugStringA(tempBuf);
+#else
+        fputs(tempBuf, stderr);
+#endif
     } else {
         s_assertCallback(tempBuf);
     }
 
     // free the buffer.
     free(tempBuf);
-
-#else
-    FFX_UNUSED(line);
-    FFX_UNUSED(condition);
-    FFX_UNUSED(message);
-#endif
 
     return true;
 }

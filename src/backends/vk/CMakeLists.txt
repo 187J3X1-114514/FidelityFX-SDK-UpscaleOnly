@@ -53,8 +53,6 @@ file(GLOB PRIVATE_SOURCE
 	"${FFX_SRC_BACKENDS_PATH}/shared/blob_accessors/"
     "${CMAKE_CURRENT_SOURCE_DIR}/*.h"
     "${CMAKE_CURRENT_SOURCE_DIR}/*.cpp"
-    "${CMAKE_CURRENT_SOURCE_DIR}/FrameInterpolationSwapchain/*.h"
-    "${CMAKE_CURRENT_SOURCE_DIR}/FrameInterpolationSwapchain/*.cpp"
 )
 
 if (FFX_FSR1 OR FFX_ALL)
@@ -109,42 +107,6 @@ if (FFX_FSR3UPSCALER OR FFX_ALL)
 		"${FFX_GPU_PATH}/fsr3upscaler/*.h"
 		"${FFX_GPU_PATH}/fsr3upscaler/*.glsl")
 	list(APPEND PUBLIC_SHADERS ${FFX_FSR3UPSCALER_PUBLIC_SHADERS})
-endif()
-
-if (FFX_FI OR FFX_ALL)
-	set(FFX_FI_PRIVATE_SOURCE
-		"${FFX_SRC_BACKENDS_PATH}/shared/blob_accessors/ffx_frameinterpolation_shaderblobs.h"
-		"${FFX_SRC_BACKENDS_PATH}/shared/blob_accessors/ffx_frameinterpolation_shaderblobs.cpp")
-	list(APPEND PRIVATE_SOURCE ${FFX_FI_PRIVATE_SOURCE})
-	
-	# Add shaders for Frame Interpolation
-	
-	file(GLOB FFX_FI_PRIVATE_SHADERS
-		"${CMAKE_CURRENT_SOURCE_DIR}/shaders/frameinterpolation/*.glsl")
-	list(APPEND PRIVATE_SHADERS ${FFX_FI_PRIVATE_SHADERS})
-	
-	file(GLOB FFX_FI_PUBLIC_SHADERS
-		"${FFX_GPU_PATH}/frameinterpolation/*.h"
-		"${FFX_GPU_PATH}/frameinterpolation/*.glsl")
-	list(APPEND PUBLIC_SHADERS ${FFX_FI_PUBLIC_SHADERS})
-endif()
-
-if (FFX_OF OR FFX_ALL)
-	set(FFX_OF_PRIVATE_SOURCE
-		"${FFX_SRC_BACKENDS_PATH}/shared/blob_accessors/ffx_opticalflow_shaderblobs.h"
-		"${FFX_SRC_BACKENDS_PATH}/shared/blob_accessors/ffx_opticalflow_shaderblobs.cpp")
-	list(APPEND PRIVATE_SOURCE ${FFX_OF_PRIVATE_SOURCE})
-	
-	# Add shaders for Optical Flow
-	
-	file(GLOB FFX_OF_PRIVATE_SHADERS
-		"${CMAKE_CURRENT_SOURCE_DIR}/shaders/opticalflow/*.glsl")
-	list(APPEND PRIVATE_SHADERS ${FFX_OF_PRIVATE_SHADERS})
-	
-	file(GLOB FFX_OF_PUBLIC_SHADERS
-		"${FFX_GPU_PATH}/opticalflow/*.h"
-		"${FFX_GPU_PATH}/opticalflow/*.glsl")
-	list(APPEND PUBLIC_SHADERS ${FFX_OF_PUBLIC_SHADERS})
 endif()
 
 if (FFX_SPD OR FFX_ALL)
@@ -465,16 +427,6 @@ endif()
 if (FFX_FSR3UPSCALER OR FFX_ALL)
 	target_compile_definitions(ffx_backend_vk_${FFX_PLATFORM_NAME} PRIVATE FFX_FSR3UPSCALER)
 	include (CMakeShadersFSR3Upscaler.txt)
-endif()
-
-if (FFX_FI OR FFX_ALL)
-	target_compile_definitions(ffx_backend_vk_${FFX_PLATFORM_NAME} PRIVATE FFX_FI)
-	include (CMakeShadersFrameinterpolation.txt)
-endif()
-
-if (FFX_OF OR FFX_ALL)
-	target_compile_definitions(ffx_backend_vk_${FFX_PLATFORM_NAME} PRIVATE FFX_OF)
-	include (CMakeShadersOpticalflow.txt)
 endif()
 
 if (FFX_SPD OR FFX_ALL)

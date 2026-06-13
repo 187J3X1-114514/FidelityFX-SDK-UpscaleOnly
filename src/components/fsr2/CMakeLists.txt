@@ -43,9 +43,11 @@ if (FFX_FSR2 OR FFX_ALL)
 		add_library(ffx_fsr2_${FFX_PLATFORM_NAME} STATIC ${SHARED_SOURCES} ${PRIVATE_SOURCES} ${PUBLIC_SOURCES})
 	endif()
 
-	target_compile_definitions(ffx_fsr2_${FFX_PLATFORM_NAME} PRIVATE
-		NOMINMAX
-		WIN32_LEAN_AND_MEAN)
+	if (WIN32)
+		target_compile_definitions(ffx_fsr2_${FFX_PLATFORM_NAME} PRIVATE
+			NOMINMAX
+			WIN32_LEAN_AND_MEAN)
+	endif()
 
 	if (MSVC)
 		target_compile_options(ffx_fsr2_${FFX_PLATFORM_NAME} PRIVATE

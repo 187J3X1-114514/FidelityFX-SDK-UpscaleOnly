@@ -55,6 +55,7 @@ function(compile_shaders_with_depfile
         list(APPEND COMPILE_INCLUDE_ARGS "-I${INC}")
     endforeach()
 
+    set(_PERMUTATION_OUTPUT_FILES)
     set(SC_GLSLANG_ARG)
     if(GLSLANG_VALIDATOR)
         set(SC_GLSLANG_ARG "-glslangexe=${GLSLANG_VALIDATOR}")
@@ -84,7 +85,7 @@ function(compile_shaders_with_depfile
             DEPFILE ${WAVE32_PERMUTATION_HEADER}.d
             VERBATIM
         )
-        list(APPEND PERMUTATION_OUTPUTS ${WAVE32_PERMUTATION_HEADER})
+        list(APPEND _PERMUTATION_OUTPUT_FILES ${WAVE32_PERMUTATION_HEADER})
 
         add_custom_command(
             OUTPUT ${WAVE64_PERMUTATION_HEADER}
@@ -94,7 +95,7 @@ function(compile_shaders_with_depfile
             DEPFILE ${WAVE64_PERMUTATION_HEADER}.d
             VERBATIM
         )
-        list(APPEND PERMUTATION_OUTPUTS ${WAVE64_PERMUTATION_HEADER})
+        list(APPEND _PERMUTATION_OUTPUT_FILES ${WAVE64_PERMUTATION_HEADER})
 
         add_custom_command(
             OUTPUT ${WAVE32_16BIT_PERMUTATION_HEADER}
@@ -104,7 +105,7 @@ function(compile_shaders_with_depfile
             DEPFILE ${WAVE32_16BIT_PERMUTATION_HEADER}.d
             VERBATIM
         )
-        list(APPEND PERMUTATION_OUTPUTS ${WAVE32_16BIT_PERMUTATION_HEADER})
+        list(APPEND _PERMUTATION_OUTPUT_FILES ${WAVE32_16BIT_PERMUTATION_HEADER})
 
         add_custom_command(
             OUTPUT ${WAVE64_16BIT_PERMUTATION_HEADER}
@@ -114,10 +115,10 @@ function(compile_shaders_with_depfile
             DEPFILE ${WAVE64_16BIT_PERMUTATION_HEADER}.d
             VERBATIM
         )
-        list(APPEND PERMUTATION_OUTPUTS ${WAVE64_16BIT_PERMUTATION_HEADER})
+        list(APPEND _PERMUTATION_OUTPUT_FILES ${WAVE64_16BIT_PERMUTATION_HEADER})
     endforeach()
 
-    set(${PERMUTATION_OUTPUTS} ${PERMUTATION_OUTPUTS} PARENT_SCOPE)
+    set(${PERMUTATION_OUTPUTS} ${_PERMUTATION_OUTPUT_FILES} PARENT_SCOPE)
 endfunction()
 
 # macro to add shader output files to a list for dependencies

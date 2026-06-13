@@ -23,6 +23,11 @@
 #pragma once
 
 #include <stdint.h>
+#if !defined(_WIN32)
+#include <cstdio>
+#include <cstring>
+#include <cwchar>
+#endif
 
 ///
 /// @defgroup ffxSDK SDK
@@ -65,7 +70,7 @@
 #endif // #if __cplusplus >= 201703L
 #endif // #ifndef FFX_MUTEX
 
-#if defined(FFX_GCC) || !defined(FFX_BUILD_AS_DLL)
+#if !defined(_WIN32) || defined(FFX_GCC) || !defined(FFX_BUILD_AS_DLL)
 /// FidelityFX exported functions
 ///
 /// @ingroup Defines
@@ -77,7 +82,11 @@
 #define FFX_API __declspec(dllexport)
 #endif // #if defined (FFX_GCC)
 
+#if defined(_WIN32)
 #define FFX_SDK_DEFAULT_CONTEXT_SIZE (1024 * 128)
+#else
+#define FFX_SDK_DEFAULT_CONTEXT_SIZE (1024 * 256)
+#endif
 
 /// Maximum supported number of simultaneously bound SRVs.
 ///
@@ -149,8 +158,48 @@
 /// @ingroup Defines
 #define UPLOAD_JOB_COUNT               (16)
 
+#if defined(_MSC_VER)
 // Off by default warnings
 #pragma warning(disable : 4365 4710 4820 5039)
+#endif
+
+#if !defined(_WIN32) && defined(__cplusplus)
+#ifndef _countof
+#define _countof(array) (sizeof(array) / sizeof((array)[0]))
+#endif
+
+#ifndef sprintf_s
+#define sprintf_s(buffer, size, ...) std::snprintf(buffer, size, __VA_ARGS__)
+#endif
+
+inline int strcpy_s(char* dest, size_t destSize, const char* src)
+{
+    if (!dest || !src || destSize == 0)
+    {
+        return 1;
+    }
+    std::strncpy(dest, src, destSize - 1);
+    dest[destSize - 1] = '\0';
+    return 0;
+}
+
+inline int wcscpy_s(wchar_t* dest, size_t destSize, const wchar_t* src)
+{
+    if (!dest || !src || destSize == 0)
+    {
+        return 1;
+    }
+    std::wcsncpy(dest, src, destSize - 1);
+    dest[destSize - 1] = L'\0';
+    return 0;
+}
+
+template <size_t N>
+inline int wcscpy_s(wchar_t (&dest)[N], const wchar_t* src)
+{
+    return wcscpy_s(dest, N, src);
+}
+#endif
 
 #ifdef __cplusplus
 extern "C" {
