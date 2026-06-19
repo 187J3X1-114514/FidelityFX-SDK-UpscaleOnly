@@ -20,6 +20,29 @@
 # OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN
 # THE SOFTWARE.
 
+# Some shells used to run build commands (notably bash acting as /bin/sh on
+# Arch-based distros such as CachyOS) perform brace expansion. That corrupts
+# ffx_sc permutation arguments like -DNAME={0,1} into two separate defines
+# -DNAME=0 -DNAME=1 before ffx_sc ever sees them, which newer glslang rejects as
+# a duplicated #define. dash (Debian/Ubuntu /bin/sh, used by WSL and CI) does not
+# brace-expand, so the issue only appears on some hosts. Probe the build shell
+# once so the compile commands can disable brace expansion when needed.
+if(NOT DEFINED FFX_SC_SHELL_BRACE_EXPANDS)
+    set(_ffx_sc_brace_expands OFF)
+    if(UNIX)
+        execute_process(
+            COMMAND /bin/sh -c "echo X={0,1}"
+            OUTPUT_VARIABLE _ffx_sc_brace_probe
+            OUTPUT_STRIP_TRAILING_WHITESPACE
+            ERROR_QUIET)
+        if(_ffx_sc_brace_probe STREQUAL "X=0 X=1")
+            set(_ffx_sc_brace_expands ON)
+        endif()
+    endif()
+    set(FFX_SC_SHELL_BRACE_EXPANDS ${_ffx_sc_brace_expands} CACHE INTERNAL
+        "Build shell performs brace expansion and corrupts ffx_sc permutation args")
+endif()
+
 # Function to compile a set of GLSL shaders using the FidelityFX shader compiler driver.
 #
 # EXECUTABLE            Path to the FidelityFX SC tool executable.
@@ -37,6 +60,14 @@ function(compile_shaders_with_depfile
     PERMUTATION_OUTPUTS)
 
     set(SC_COMMAND ${EXECUTABLE})
+
+    # On a brace-expanding build shell, prefix each compile command with
+    # "set +B" (run in the same shell, before ffx_sc) so permutation arguments
+    # like -DNAME={0,1} reach ffx_sc literally instead of being pre-expanded.
+    set(SC_BRACE_GUARD)
+    if(FFX_SC_SHELL_BRACE_EXPANDS)
+        set(SC_BRACE_GUARD COMMAND set +B)
+    endif()
 
     if(NOT SHADER_FILES)
         message(FATAL_ERROR "compile_shaders_with_depfile called without shader files")
@@ -79,6 +110,7 @@ function(compile_shaders_with_depfile
 
         add_custom_command(
             OUTPUT ${WAVE32_PERMUTATION_HEADER}
+            ${SC_BRACE_GUARD}
             COMMAND ${SC_COMMAND} ${SC_GLSLANG_ARG} ${SC_ARGS} -name=${PASS_SHADER_FILENAME} -DFFX_HALF=0 ${COMPILE_INCLUDE_ARGS} -output=${OUTPUT_PATH} ${PASS_SHADER}
             WORKING_DIRECTORY ${CMAKE_BINARY_DIR}
             DEPENDS ${SC_DEPENDS}
@@ -89,6 +121,7 @@ function(compile_shaders_with_depfile
 
         add_custom_command(
             OUTPUT ${WAVE64_PERMUTATION_HEADER}
+            ${SC_BRACE_GUARD}
             COMMAND ${SC_COMMAND} ${SC_GLSLANG_ARG} ${SC_ARGS} -name=${PASS_SHADER_FILENAME}_wave64 -DFFX_HALF=0 ${COMPILE_INCLUDE_ARGS} -output=${OUTPUT_PATH} ${PASS_SHADER}
             WORKING_DIRECTORY ${CMAKE_BINARY_DIR}
             DEPENDS ${SC_DEPENDS}
@@ -99,6 +132,7 @@ function(compile_shaders_with_depfile
 
         add_custom_command(
             OUTPUT ${WAVE32_16BIT_PERMUTATION_HEADER}
+            ${SC_BRACE_GUARD}
             COMMAND ${SC_COMMAND} ${SC_GLSLANG_ARG} ${SC_ARGS} -name=${PASS_SHADER_FILENAME}_16bit -DFFX_HALF=1 ${COMPILE_INCLUDE_ARGS} -output=${OUTPUT_PATH} ${PASS_SHADER}
             WORKING_DIRECTORY ${CMAKE_BINARY_DIR}
             DEPENDS ${SC_DEPENDS}
@@ -109,6 +143,7 @@ function(compile_shaders_with_depfile
 
         add_custom_command(
             OUTPUT ${WAVE64_16BIT_PERMUTATION_HEADER}
+            ${SC_BRACE_GUARD}
             COMMAND ${SC_COMMAND} ${SC_GLSLANG_ARG} ${SC_ARGS} -name=${PASS_SHADER_FILENAME}_wave64_16bit -DFFX_HALF=1 ${COMPILE_INCLUDE_ARGS} -output=${OUTPUT_PATH} ${PASS_SHADER}
             WORKING_DIRECTORY ${CMAKE_BINARY_DIR}
             DEPENDS ${SC_DEPENDS}
