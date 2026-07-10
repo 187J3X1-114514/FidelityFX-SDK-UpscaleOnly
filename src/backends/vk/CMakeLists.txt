@@ -28,12 +28,7 @@ endif()
 include("${FFX_GPU_PATH}/CMakeCompileShaders.txt")
 
 function (CheckVulkanSDKVersion)
-    # set the desired version
-    set(vulkan_min_version "1.3.250")
 
-    if (${Vulkan_VERSION} VERSION_LESS ${vulkan_min_version})
-        message(FATAL_ERROR "Vulkan SDK ${vulkan_min_version} or above is required. Found Vulkan SDK ${Vulkan_VERSION}")
-    endif()
 endfunction()
 
 find_package(Vulkan REQUIRED)
