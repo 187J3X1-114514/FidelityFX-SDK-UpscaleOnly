@@ -3,3 +3,8 @@
 /build*
 /cmake-build*
 /.idea
+# Shader compiler build output and the locally built Linux FidelityFX_SC.
+# The Windows FidelityFX_SC.exe next to it stays tracked; the Linux binary is host
+# toolchain specific, so it is treated as a local cache. git add -f it to ship one.
+/tools/ffx_shader_compiler/bin
+/tools/binary_store/FidelityFX_SC

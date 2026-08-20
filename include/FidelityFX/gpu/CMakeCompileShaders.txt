@@ -92,7 +92,22 @@ function(compile_shaders_with_depfile
         set(SC_GLSLANG_ARG "-glslangexe=${GLSLANG_VALIDATOR}")
     endif()
 
-    set(SC_ARGS ${BASE_ARGS} ${API_BASE_ARGS} ${PERMUTATION_ARGS})
+    # Without -num-threads, ffx_sc spawns hardware_concurrency() worker threads, each
+    # running its own glslangValidator subprocess, while the generator is already running
+    # several of these custom commands at once. FFX_SC_NUM_THREADS lets the build script
+    # own that budget; FFX_SC_JOB_POOL_SIZE bounds how many invocations run in parallel so
+    # the two layers cannot multiply. Both are set by the SDK root.
+    set(SC_THREAD_ARG)
+    if(DEFINED FFX_SC_NUM_THREADS AND NOT FFX_SC_NUM_THREADS STREQUAL "")
+        set(SC_THREAD_ARG "-num-threads=${FFX_SC_NUM_THREADS}")
+    endif()
+
+    set(SC_JOB_POOL)
+    if(FFX_SC_JOB_POOL_SIZE GREATER 0)
+        set(SC_JOB_POOL JOB_POOL ffx_shader_compile)
+    endif()
+
+    set(SC_ARGS ${BASE_ARGS} ${API_BASE_ARGS} ${PERMUTATION_ARGS} ${SC_THREAD_ARG})
 
     foreach(PASS_SHADER ${SHADER_FILES})
         get_filename_component(PASS_SHADER_FILENAME ${PASS_SHADER} NAME_WE)
@@ -115,6 +130,7 @@ function(compile_shaders_with_depfile
             WORKING_DIRECTORY ${CMAKE_BINARY_DIR}
             DEPENDS ${SC_DEPENDS}
             DEPFILE ${WAVE32_PERMUTATION_HEADER}.d
+            ${SC_JOB_POOL}
             VERBATIM
         )
         list(APPEND _PERMUTATION_OUTPUT_FILES ${WAVE32_PERMUTATION_HEADER})
@@ -126,6 +142,7 @@ function(compile_shaders_with_depfile
             WORKING_DIRECTORY ${CMAKE_BINARY_DIR}
             DEPENDS ${SC_DEPENDS}
             DEPFILE ${WAVE64_PERMUTATION_HEADER}.d
+            ${SC_JOB_POOL}
             VERBATIM
         )
         list(APPEND _PERMUTATION_OUTPUT_FILES ${WAVE64_PERMUTATION_HEADER})
@@ -137,6 +154,7 @@ function(compile_shaders_with_depfile
             WORKING_DIRECTORY ${CMAKE_BINARY_DIR}
             DEPENDS ${SC_DEPENDS}
             DEPFILE ${WAVE32_16BIT_PERMUTATION_HEADER}.d
+            ${SC_JOB_POOL}
             VERBATIM
         )
         list(APPEND _PERMUTATION_OUTPUT_FILES ${WAVE32_16BIT_PERMUTATION_HEADER})
@@ -148,6 +166,7 @@ function(compile_shaders_with_depfile
             WORKING_DIRECTORY ${CMAKE_BINARY_DIR}
             DEPENDS ${SC_DEPENDS}
             DEPFILE ${WAVE64_16BIT_PERMUTATION_HEADER}.d
+            ${SC_JOB_POOL}
             VERBATIM
         )
         list(APPEND _PERMUTATION_OUTPUT_FILES ${WAVE64_16BIT_PERMUTATION_HEADER})

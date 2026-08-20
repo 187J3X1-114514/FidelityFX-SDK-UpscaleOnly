@@ -132,19 +132,64 @@ if(NOT GLSLANG_VALIDATOR OR NOT EXISTS "${GLSLANG_VALIDATOR}")
     message(FATAL_ERROR "Could not find glslangValidator. Install the Vulkan SDK or pass -DGLSLANG_VALIDATOR=/path/to/glslangValidator")
 endif()
 
+# FidelityFX_SC resolution.
+#
+# Building the shader compiler inside this configure makes it a hard serial barrier:
+# ffx_shader_permutations_vk depends on the FidelityFX_SC target, so not one of the
+# thousands of shader permutations can start until it has compiled and linked. Windows
+# has always avoided that by shipping a prebuilt binary in tools/binary_store; every
+# other platform rebuilt it on each configure, which costs the most on build scripts
+# that wipe the build directory. All platforms now look in the same store first and only
+# fall back to building from source when it is missing.
 if(CMAKE_SYSTEM_NAME MATCHES "Windows")
-    set(FFX_SC_EXECUTABLE "${CMAKE_CURRENT_SOURCE_DIR}/tools/binary_store/FidelityFX_SC.exe")
-    set(FFX_SC_EXECUTABLE_OVERRIDE "${CMAKE_CURRENT_SOURCE_DIR}/tools/binary_store/FidelityFX_SC.exe")
-    set(FFX_SC_TARGET_DEPENDENCY "")
+    set(FFX_SC_BINARY_STORE_NAME "FidelityFX_SC.exe")
 else()
-    if(FFX_SC_EXECUTABLE_OVERRIDE)
-        set(FFX_SC_EXECUTABLE "${FFX_SC_EXECUTABLE_OVERRIDE}")
-        set(FFX_SC_TARGET_DEPENDENCY "")
-    else()
-        add_subdirectory(${CMAKE_CURRENT_SOURCE_DIR}/tools/ffx_shader_compiler)
-        set(FFX_SC_EXECUTABLE "$<TARGET_FILE:FidelityFX_SC>")
-        set(FFX_SC_TARGET_DEPENDENCY FidelityFX_SC)
-    endif()
+    set(FFX_SC_BINARY_STORE_NAME "FidelityFX_SC")
+endif()
+set(FFX_SC_BINARY_STORE
+    "${CMAKE_CURRENT_SOURCE_DIR}/tools/binary_store/${FFX_SC_BINARY_STORE_NAME}")
+
+if(FFX_SC_EXECUTABLE_OVERRIDE)
+    set(FFX_SC_EXECUTABLE "${FFX_SC_EXECUTABLE_OVERRIDE}")
+    set(FFX_SC_TARGET_DEPENDENCY "")
+    message(STATUS "[FFX] Using shader compiler override: ${FFX_SC_EXECUTABLE}")
+elseif(EXISTS "${FFX_SC_BINARY_STORE}")
+    # Resolved fresh on every configure rather than cached, so deleting the binary
+    # cleanly falls back to a source build instead of leaving a stale path behind.
+    set(FFX_SC_EXECUTABLE "${FFX_SC_BINARY_STORE}")
+    set(FFX_SC_TARGET_DEPENDENCY "")
+    message(STATUS "[FFX] Using prebuilt shader compiler: ${FFX_SC_EXECUTABLE}")
+else()
+    message(STATUS
+        "[FFX] No prebuilt shader compiler at ${FFX_SC_BINARY_STORE}; building from source. "
+        "Populate that path (build_linux.sh does this once) to keep it out of the build graph.")
+    add_subdirectory(${CMAKE_CURRENT_SOURCE_DIR}/tools/ffx_shader_compiler)
+    set(FFX_SC_EXECUTABLE "$<TARGET_FILE:FidelityFX_SC>")
+    set(FFX_SC_TARGET_DEPENDENCY FidelityFX_SC)
+endif()
+
+# Shader-compile concurrency.
+#
+# FidelityFX_SC defaults to std::thread::hardware_concurrency() internally, and CMake
+# already emits one custom command per shader file *per wave/precision variant*, which
+# the generator runs at its own -j. Those two layers multiply, so the defaults spawn up
+# to (jobs x cores) concurrent glslangValidator processes and thrash. Setting one thread
+# per invocation makes each custom command a single process, which lets the generator's
+# -j be the one true throttle; the job pool keeps the product bounded if it is raised.
+#
+# Both default to the historical behaviour so that a bare configure is unchanged - the
+# platform build scripts own the budget and opt in.
+set(FFX_SC_NUM_THREADS "0" CACHE STRING
+    "Threads per FidelityFX_SC invocation (0 = hardware_concurrency)")
+set(FFX_SC_JOB_POOL_SIZE "0" CACHE STRING
+    "Max concurrent FidelityFX_SC processes; 0 uses the generator's -j (Ninja only)")
+
+if(FFX_SC_JOB_POOL_SIZE GREATER 0)
+    set_property(GLOBAL APPEND PROPERTY JOB_POOLS
+        ffx_shader_compile=${FFX_SC_JOB_POOL_SIZE})
+    message(STATUS
+        "[FFX] Shader compile concurrency: ${FFX_SC_JOB_POOL_SIZE} process(es) x "
+        "${FFX_SC_NUM_THREADS} thread(s)")
 endif()
 
 # Define common source groupings used by all effects.

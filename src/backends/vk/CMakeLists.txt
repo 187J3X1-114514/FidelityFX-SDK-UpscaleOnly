@@ -503,8 +503,11 @@ if (FFX_CLASSIFIER OR FFX_ALL)
     include (CMakeShadersClassifier.txt)
 endif()
 
-if(NOT FFX_SC_EXECUTABLE_OVERRIDE AND NOT TARGET FidelityFX_SC)
-    message(FATAL_ERROR "FidelityFX_SC target is required to compile Vulkan shader permutations")
+# FFX_SC_EXECUTABLE is set by the SDK root from, in order: an explicit override, the
+# prebuilt binary store, or a from-source FidelityFX_SC target. Only the last of those
+# produces a target, so check the resolved executable rather than the override variable.
+if(NOT FFX_SC_EXECUTABLE)
+    message(FATAL_ERROR "A FidelityFX_SC executable is required to compile Vulkan shader permutations")
 endif()
 
 add_custom_target(ffx_shader_permutations_vk DEPENDS ${FFX_SC_PERMUTATION_OUTPUTS})
